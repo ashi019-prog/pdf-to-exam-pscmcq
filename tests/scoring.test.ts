@@ -178,9 +178,10 @@ describe('scoring utilities', () => {
     );
     const csv = buildResultsCsv(scorecard, 'Mock, Test');
     const lines = csv.split('\n');
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(5);
     expect(lines[1]).toContain('"Mock, Test"');
     expect(lines[1]).toContain('"Select ""A"", B, or C"');
     expect(lines[1]).toContain('CORRECT,1,105,15');
+    expect(lines[3]).toContain('Summary,Final Score');
   });
 });
