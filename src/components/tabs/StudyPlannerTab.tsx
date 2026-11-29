@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Calendar,
   CalendarDays,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   buildTopicWiseExam,
   buildWeeklyRevisionExam,
 } from '../../utils/mixedExamGenerator';
+import { computeTopicCombinedStats } from '../../utils/syllabusLinker';
 
 interface StudyPlannerTabProps {
   examHeads: ExamHead[];
@@ -46,9 +48,17 @@ function getCurrentMonthKey(): string {
 }
 
 function getCurrentWeekday(): WeekdayKey {
-  const jsDay = new Date().getDay(); // 0=Sun..6=Sat
+  const jsDay = new Date().getDay();
   const map: WeekdayKey[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   return map[jsDay];
+}
+
+function isWithinLast7Days(dateKey?: string): boolean {
+  if (!dateKey) return false;
+  const ts = Date.parse(`${dateKey}T00:00:00`);
+  if (Number.isNaN(ts)) return false;
+  const diffDays = (Date.now() - ts) / (1000 * 60 * 60 * 24);
+  return diffDays >= -1 && diffDays <= 7;
 }
 
 function computeCountdown(examDateStr: string, nowMs: number): {
@@ -94,13 +104,18 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
   const [cdName, setCdName] = useState('');
   const [cdDate, setCdDate] = useState('');
   const [cdTarget, setCdTarget] = useState('');
+  const [cdCategoryId, setCdCategoryId] = useState('');
+
+  // Active target Category filter (clicking a Countdown card sets this!)
+  const [activeCategoryId, setActiveCategoryId] = useState<string>('all');
 
   // Mixed Exam Generator Config
   const [showMixConfig, setShowMixConfig] = useState(false);
   const [dailyCount, setDailyCount] = useState(25);
   const [weeklyCount, setWeeklyCount] = useState(100);
   const [revisionCount, setRevisionCount] = useState(50);
-  const [pyqPercent, setPyqPercent] = useState(60); // 60% PYQs + 40% Topic-Wise
+  const [pyqPercent, setPyqPercent] = useState(50); // 50% PYQs + 50% Syllabus Bank
+  const [syllabusScopedOnly, setSyllabusScopedOnly] = useState(true);
 
   // Planner Tabs (Daily / Weekly / Monthly)
   const [plannerScope, setPlannerScope] = useState<PlannerScope>('daily');
@@ -118,28 +133,80 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
+  const categoryNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of examHeads) map.set(h.id, h.name);
+    return map;
+  }, [examHeads]);
+
+  // Filter Topics & Categories by activeCategoryId when a target exam category is selected
+  const scopedExamHeads = useMemo(
+    () =>
+      activeCategoryId === 'all'
+        ? examHeads
+        : examHeads.filter((h) => h.id === activeCategoryId),
+    [examHeads, activeCategoryId]
+  );
+
+  const scopedTopics = useMemo(
+    () =>
+      activeCategoryId === 'all'
+        ? topics
+        : topics.filter((t) => !t.categoryId || t.categoryId === activeCategoryId),
+    [topics, activeCategoryId]
+  );
+
+  // Today's Target Topics (from Daily Planner tasks on selectedDate)
+  const todayTargetTopicIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of plannerTasks) {
+      if (t.scope === 'daily' && t.dateKey === selectedDate) {
+        if (t.topicId) ids.add(t.topicId);
+        if (t.topicIds) {
+          for (const id of t.topicIds) ids.add(id);
+        }
+      }
+    }
+    return Array.from(ids);
+  }, [plannerTasks, selectedDate]);
+
+  // This Week's Covered Topics (from Weekly Planner tasks + Daily tasks within last 7 days)
+  const weeklyCoveredTopicIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of plannerTasks) {
+      const inWeek =
+        t.scope === 'weekly' || (t.scope === 'daily' && isWithinLast7Days(t.dateKey));
+      if (!inWeek) continue;
+      if (t.topicId) ids.add(t.topicId);
+      if (t.topicIds) {
+        for (const id of t.topicIds) ids.add(id);
+      }
+    }
+    return Array.from(ids);
+  }, [plannerTasks]);
+
   const totalPyqCount = useMemo(
-    () => examHeads.reduce((sum, h) => sum + h.questions.length, 0),
-    [examHeads]
+    () => scopedExamHeads.reduce((sum, h) => sum + h.questions.length, 0),
+    [scopedExamHeads]
   );
 
   const totalTopicQCount = useMemo(
-    () => topics.reduce((sum, t) => sum + t.questions.length, 0),
-    [topics]
+    () => scopedTopics.reduce((sum, t) => sum + t.questions.length, 0),
+    [scopedTopics]
   );
 
   const totalCombinedPool = totalPyqCount + totalTopicQCount;
 
   const weakQuestionCount = useMemo(() => {
     let count = 0;
-    for (const h of examHeads) {
+    for (const h of scopedExamHeads) {
       for (const q of h.questions) {
         if (q.stats && (q.stats.lastResult === 'wrong' || q.stats.lastResult === 'skipped')) {
           count += 1;
         }
       }
     }
-    for (const t of topics) {
+    for (const t of scopedTopics) {
       for (const q of t.questions) {
         if (q.stats && (q.stats.lastResult === 'wrong' || q.stats.lastResult === 'skipped')) {
           count += 1;
@@ -147,7 +214,7 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
       }
     }
     return count;
-  }, [examHeads, topics]);
+  }, [scopedExamHeads, scopedTopics]);
 
   const scopedTasks = useMemo(() => {
     return plannerTasks.filter((t) => {
@@ -163,32 +230,47 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
     scopedTasks.length > 0 ? Math.round((completedInScope / scopedTasks.length) * 100) : 0;
 
   const topicCompletenessRows = useMemo(() => {
-    return topics.map((t) => {
-      const total = t.questions.length;
-      let mastered = 0;
-      let wrong = 0;
-      for (const q of t.questions) {
-        if (q.stats && q.stats.lastResult === 'correct') mastered += 1;
-        else if (q.stats && q.stats.lastResult === 'wrong') wrong += 1;
-      }
-      const pct = total > 0 ? Math.round((mastered / total) * 100) : 0;
-      return { topic: t, total, mastered, wrong, pct };
+    return scopedTopics.map((t) => {
+      const stats = computeTopicCombinedStats(t, examHeads);
+      return { topic: t, ...stats };
     });
-  }, [topics]);
+  }, [scopedTopics, examHeads]);
 
   const overallTopicCompleteness = useMemo(() => {
-    if (totalTopicQCount === 0) return 0;
-    const totalMastered = topicCompletenessRows.reduce((s, r) => s + r.mastered, 0);
-    return Math.round((totalMastered / totalTopicQCount) * 100);
-  }, [topicCompletenessRows, totalTopicQCount]);
+    const total = topicCompletenessRows.reduce((s, r) => s + r.totalCount, 0);
+    if (total === 0) return 0;
+    const mastered = topicCompletenessRows.reduce((s, r) => s + r.masteredCount, 0);
+    return Math.round((mastered / total) * 100);
+  }, [topicCompletenessRows]);
+
+  const getCategoryCompleteness = (catId?: string): number | null => {
+    if (!catId) return null;
+    const matchingTopics = topics.filter((t) => !t.categoryId || t.categoryId === catId);
+    if (matchingTopics.length === 0) return 0;
+    let total = 0;
+    let mastered = 0;
+    for (const t of matchingTopics) {
+      const s = computeTopicCombinedStats(t, examHeads);
+      total += s.totalCount;
+      mastered += s.masteredCount;
+    }
+    return total > 0 ? Math.round((mastered / total) * 100) : 0;
+  };
 
   const handleAddCountdown = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cdName.trim() || !cdDate) return;
-    addCountdown(cdName.trim(), cdDate, cdTarget ? Number(cdTarget) : undefined);
+    addCountdown(
+      cdName.trim(),
+      cdDate,
+      cdTarget ? Number(cdTarget) : undefined,
+      undefined,
+      cdCategoryId || undefined
+    );
     setCdName('');
     setCdDate('');
     setCdTarget('');
+    setCdCategoryId('');
     setShowAddCountdown(false);
   };
 
@@ -208,45 +290,103 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
   };
 
   const handleStartDailyMock = () => {
-    const res = buildMixedMockExam(examHeads, topics, {
+    const useDailyTopics = syllabusScopedOnly && todayTargetTopicIds.length > 0;
+    let res = buildMixedMockExam(scopedExamHeads, scopedTopics, {
       totalCount: dailyCount,
       pyqSharePercent: pyqPercent,
       prioritizeUnattempted: true,
       shuffleOptions: true,
+      restrictToTopicIds: useDailyTopics ? todayTargetTopicIds : undefined,
+      restrictToCategoryId: activeCategoryId !== 'all' ? activeCategoryId : undefined,
     });
+
+    let scopeNote = useDailyTopics
+      ? `${todayTargetTopicIds.length} Today's Topic${todayTargetTopicIds.length === 1 ? '' : 's'}`
+      : 'Mixed Pool';
+
+    if (res.questions.length === 0 && useDailyTopics) {
+      res = buildMixedMockExam(scopedExamHeads, scopedTopics, {
+        totalCount: dailyCount,
+        pyqSharePercent: pyqPercent,
+        prioritizeUnattempted: true,
+        shuffleOptions: true,
+        restrictToCategoryId: activeCategoryId !== 'all' ? activeCategoryId : undefined,
+      });
+      scopeNote = 'Category Pool Fallback';
+      if (onStatusToast) {
+        onStatusToast(
+          "Today's linked topics have no questions yet — loaded from your Category pool instead."
+        );
+      }
+    }
+
     if (res.questions.length === 0) {
-      if (onStatusToast) onStatusToast('Add PYQ Exam Heads or Topic-Wise questions first.');
+      if (onStatusToast) onStatusToast('Add PYQ Categories or Syllabus Questions first.');
       return;
     }
+
     onStartExam(
-      `Daily Mock (${res.pyqCount} PYQ + ${res.topicCount} Topic)`,
+      `Daily Mock • ${scopeNote} (${res.pyqCount} PYQ + ${res.topicCount} Syllabus)`,
       res.questions
     );
   };
 
   const handleStartWeeklyMock = () => {
-    const res = buildMixedMockExam(examHeads, topics, {
+    const useWeeklyTopics = syllabusScopedOnly && weeklyCoveredTopicIds.length > 0;
+    let res = buildMixedMockExam(scopedExamHeads, scopedTopics, {
       totalCount: weeklyCount,
       pyqSharePercent: pyqPercent,
       prioritizeUnattempted: false,
       shuffleOptions: true,
+      restrictToTopicIds: useWeeklyTopics ? weeklyCoveredTopicIds : undefined,
+      restrictToCategoryId: activeCategoryId !== 'all' ? activeCategoryId : undefined,
     });
+
+    let scopeNote = useWeeklyTopics
+      ? `${weeklyCoveredTopicIds.length} Weekly Topic${weeklyCoveredTopicIds.length === 1 ? '' : 's'}`
+      : 'Full Pool';
+
+    if (res.questions.length === 0 && useWeeklyTopics) {
+      res = buildMixedMockExam(scopedExamHeads, scopedTopics, {
+        totalCount: weeklyCount,
+        pyqSharePercent: pyqPercent,
+        prioritizeUnattempted: false,
+        shuffleOptions: true,
+        restrictToCategoryId: activeCategoryId !== 'all' ? activeCategoryId : undefined,
+      });
+      scopeNote = 'Category Pool Fallback';
+    }
+
     if (res.questions.length === 0) {
-      if (onStatusToast) onStatusToast('Add PYQ Exam Heads or Topic-Wise questions first.');
+      if (onStatusToast) onStatusToast('Add PYQ Categories or Syllabus Questions first.');
       return;
     }
+
     onStartExam(
-      `Weekly Mock (${res.pyqCount} PYQ + ${res.topicCount} Topic)`,
+      `Weekly Mock • ${scopeNote} (${res.pyqCount} PYQ + ${res.topicCount} Syllabus)`,
       res.questions
     );
   };
 
   const handleStartWeeklyRevision = () => {
-    const res = buildWeeklyRevisionExam(examHeads, topics, revisionCount, true);
+    const useWeeklyTopics = syllabusScopedOnly && weeklyCoveredTopicIds.length > 0;
+    let res = buildWeeklyRevisionExam(
+      scopedExamHeads,
+      scopedTopics,
+      revisionCount,
+      true,
+      useWeeklyTopics ? weeklyCoveredTopicIds : undefined
+    );
+
+    if (res.questions.length === 0 && useWeeklyTopics) {
+      res = buildWeeklyRevisionExam(scopedExamHeads, scopedTopics, revisionCount, true);
+    }
+
     if (res.questions.length === 0) {
-      if (onStatusToast) onStatusToast('Add PYQ Exam Heads or Topic-Wise questions first.');
+      if (onStatusToast) onStatusToast('Add PYQ Categories or Syllabus Questions first.');
       return;
     }
+
     onStartExam(
       `Weekly Revision (${res.weakCount} Wrong/Skipped + Review)`,
       res.questions
@@ -255,12 +395,21 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* 1. Multiple Exam Countdown Timers */}
+      {/* 1. Multiple Exam Countdown Timers (Linked to Categories) */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900">
             <Clock className="h-4 w-4 text-indigo-600" />
-            <span>Exam Countdowns ({countdowns.length})</span>
+            <span>Target Exam Countdowns ({countdowns.length})</span>
+            {activeCategoryId !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setActiveCategoryId('all')}
+                className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800 hover:bg-indigo-200"
+              >
+                Category: {categoryNameById.get(activeCategoryId) ?? activeCategoryId} ×
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -280,7 +429,11 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
               onClick={() => setCountdownsExpanded((prev) => !prev)}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              {countdownsExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {countdownsExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
             </button>
           </div>
         </div>
@@ -298,7 +451,7 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
                   value={cdName}
                   onChange={(e) => setCdName(e.target.value)}
                   placeholder="Exam name (e.g., LDC 2026, Degree Prelims)"
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:col-span-5"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:col-span-4"
                 />
                 <input
                   type="date"
@@ -307,18 +460,30 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
                   onChange={(e) => setCdDate(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-3"
                 />
+                <select
+                  value={cdCategoryId}
+                  onChange={(e) => setCdCategoryId(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-800 sm:col-span-3"
+                >
+                  <option value="">Link Category (opt)</option>
+                  {examHeads.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name}
+                    </option>
+                  ))}
+                </select>
                 <input
                   type="number"
                   min={1}
                   max={100}
                   value={cdTarget}
                   onChange={(e) => setCdTarget(e.target.value)}
-                  placeholder="Target % (opt)"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2"
+                  placeholder="Target %"
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs sm:col-span-1"
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 sm:col-span-2"
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 sm:col-span-1"
                 >
                   Save
                 </button>
@@ -327,13 +492,17 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
 
             {countdowns.length === 0 ? (
               <p className="py-3 text-center text-xs text-slate-500">
-                No exam dates added yet. Click <strong>+ Add Exam Date</strong> to track multiple
-                upcoming exams.
+                No exam dates added yet. Click <strong>+ Add Exam Date</strong> and link it to a{' '}
+                <strong>Category</strong> to track syllabus readiness.
               </p>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {countdowns.map((cd) => {
                   const stat = computeCountdown(cd.examDate, nowMs);
+                  const catName = cd.categoryId ? categoryNameById.get(cd.categoryId) : undefined;
+                  const catPct = getCategoryCompleteness(cd.categoryId);
+                  const isFocused = Boolean(cd.categoryId && activeCategoryId === cd.categoryId);
+
                   const toneCls =
                     stat.tone === 'rose'
                       ? 'border-rose-200 bg-rose-50/60'
@@ -344,7 +513,19 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
                       : 'border-slate-200 bg-slate-50';
 
                   return (
-                    <div key={cd.id} className={`rounded-xl border p-3.5 ${toneCls}`}>
+                    <div
+                      key={cd.id}
+                      onClick={() => {
+                        if (cd.categoryId) {
+                          setActiveCategoryId((prev) =>
+                            prev === cd.categoryId ? 'all' : cd.categoryId ?? 'all'
+                          );
+                        }
+                      }}
+                      className={`rounded-xl border p-3.5 transition ${toneCls} ${
+                        cd.categoryId ? 'cursor-pointer' : ''
+                      } ${isFocused ? 'ring-2 ring-indigo-500' : ''}`}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-xs font-extrabold text-slate-900">
@@ -354,10 +535,20 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
                             {new Date(`${cd.examDate}T00:00:00`).toLocaleDateString()}
                             {cd.targetScore ? ` • Target: ${cd.targetScore}%` : ''}
                           </p>
+                          {catName && (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                              <BookOpen className="h-2.5 w-2.5" />
+                              {catName}
+                              {catPct !== null ? ` • ${catPct}% syllabus` : ''}
+                            </span>
+                          )}
                         </div>
                         <button
                           type="button"
-                          onClick={() => deleteCountdown(cd.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteCountdown(cd.id);
+                          }}
                           className="rounded p-1 text-slate-400 hover:bg-white/70 hover:text-rose-600"
                           title="Remove countdown"
                         >
@@ -398,34 +589,45 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
         )}
       </div>
 
-      {/* 2. Scheduled Smart Mock Exams (PYQ + Topic-Wise Mix) */}
+      {/* 2. Syllabus-Controlled Daily, Weekly & Revision Exams */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
               <Flame className="h-4 w-4 text-amber-500" />
-              Daily, Weekly &amp; Revision Exams (PYQ + Topic Mix)
+              Syllabus-Driven Daily, Weekly &amp; Revision Exams
             </h2>
             <p className="mt-0.5 text-[11px] text-slate-500">
               Pool ready: <strong>{totalPyqCount}</strong> PYQs +{' '}
-              <strong>{totalTopicQCount}</strong> Topic-Wise Qs •{' '}
-              <strong>{weakQuestionCount}</strong> Wrong/Skipped to revise
+              <strong>{totalTopicQCount}</strong> Syllabus Bank Qs •{' '}
+              <strong>{weakQuestionCount}</strong> Wrong/Skipped
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowMixConfig((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {showMixConfig ? 'Hide Mix Settings' : 'Customize Mix'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-[11px] font-bold text-indigo-800">
+              <input
+                type="checkbox"
+                checked={syllabusScopedOnly}
+                onChange={(e) => setSyllabusScopedOnly(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-indigo-600"
+              />
+              Follow Planner Topics
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowMixConfig((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {showMixConfig ? 'Hide Mix Settings' : 'Customize Mix'}
+            </button>
+          </div>
         </div>
 
         {showMixConfig && (
           <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs sm:grid-cols-4">
             <label className="font-semibold text-slate-700">
-              PYQ vs Topic Mix ({pyqPercent}% PYQ / {100 - pyqPercent}% Topic)
+              PYQ vs Syllabus Mix ({pyqPercent}% PYQ / {100 - pyqPercent}% Syllabus)
               <input
                 type="range"
                 min={0}
@@ -475,10 +677,20 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
         <div className="grid gap-3 md:grid-cols-3">
           <div className="flex flex-col justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
             <div>
-              <p className="text-xs font-extrabold text-indigo-950">Daily Mock Exam</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-indigo-950">Daily Brainstorming Mock</p>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                  {syllabusScopedOnly && todayTargetTopicIds.length > 0
+                    ? `${todayTargetTopicIds.length} Today's Topic${todayTargetTopicIds.length === 1 ? '' : 's'}`
+                    : 'Full Pool'}
+                </span>
+              </div>
               <p className="mt-1 text-[11px] text-indigo-800">
-                Fresh {dailyCount}-Q mix ({pyqPercent}% PYQs + {100 - pyqPercent}% Topic-Wise),
-                prioritizing unattempted questions.
+                {dailyCount}-Q mix ({pyqPercent}% PYQ + {100 - pyqPercent}% Syllabus) from{' '}
+                {syllabusScopedOnly && todayTargetTopicIds.length > 0
+                  ? "today's scheduled syllabus topics"
+                  : 'all unattempted questions'}
+                .
               </p>
             </div>
             <button
@@ -494,10 +706,20 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
 
           <div className="flex flex-col justify-between rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
             <div>
-              <p className="text-xs font-extrabold text-emerald-950">Weekly Mock Exam</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-emerald-950">Weekly Syllabus Mock</p>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                  {syllabusScopedOnly && weeklyCoveredTopicIds.length > 0
+                    ? `${weeklyCoveredTopicIds.length} Week Topic${weeklyCoveredTopicIds.length === 1 ? '' : 's'}`
+                    : 'Full Pool'}
+                </span>
+              </div>
               <p className="mt-1 text-[11px] text-emerald-800">
-                Full {weeklyCount}-Q mixed test combining Previous Year Papers and Topic-Wise MCQ
-                banks.
+                Full {weeklyCount}-Q exam covering{' '}
+                {syllabusScopedOnly && weeklyCoveredTopicIds.length > 0
+                  ? "this week's scheduled syllabus topics + linked PYQs"
+                  : 'all PYQ Categories & Syllabus Banks'}
+                .
               </p>
             </div>
             <button
@@ -513,10 +735,17 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
 
           <div className="flex flex-col justify-between rounded-xl border border-amber-200 bg-amber-50/60 p-4">
             <div>
-              <p className="text-xs font-extrabold text-amber-950">Weekly Revision Exam</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-amber-950">Weekly Revision Exam</p>
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  {weakQuestionCount} Weak
+                </span>
+              </div>
               <p className="mt-1 text-[11px] text-amber-900">
-                Smart {revisionCount}-Q revision pulling wrong &amp; skipped questions across PYQs
-                and Topics ({weakQuestionCount} weak ready).
+                Smart {revisionCount}-Q revision pulling wrong &amp; skipped questions across
+                {syllabusScopedOnly && weeklyCoveredTopicIds.length > 0
+                  ? " this week's syllabus topics & PYQs."
+                  : ' all PYQs & Syllabus Topics.'}
               </p>
             </div>
             <button
@@ -532,7 +761,7 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
         </div>
       </div>
 
-      {/* 3. Daily / Weekly / Monthly Study Planner */}
+      {/* 3. Daily / Weekly / Monthly Syllabus Planner */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
@@ -605,7 +834,7 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
           </div>
         )}
 
-        {/* Add Task Form */}
+        {/* Add Task Form (Link a Syllabus Topic to drive Daily/Weekly Mocks!) */}
         <form onSubmit={handleAddTask} className="flex flex-wrap gap-2">
           <input
             type="text"
@@ -613,23 +842,23 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
             onChange={(e) => setTaskTitle(e.target.value)}
             placeholder={
               plannerScope === 'daily'
-                ? 'Add daily study task (e.g., Revise Constitution Articles 12-51 + Daily Mock)...'
+                ? 'Add daily syllabus target (link a topic below to power Daily Mock)...'
                 : plannerScope === 'weekly'
-                ? `Add ${selectedWeekday} study goal...`
-                : 'Add monthly milestone (e.g., Complete Kerala History 500 MCQs)...'
+                ? `Add ${selectedWeekday} syllabus goal...`
+                : 'Add monthly milestone (e.g., Complete Kerala History Syllabus)...'
             }
             className="min-w-[200px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
           />
-          {topics.length > 0 && (
+          {scopedTopics.length > 0 && (
             <select
               value={taskTopicId}
               onChange={(e) => setTaskTopicId(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700"
+              className="rounded-xl border border-indigo-300 bg-indigo-50/40 px-2.5 py-2 text-xs font-semibold text-indigo-900"
             >
-              <option value="">Link Topic (opt)</option>
-              {topics.map((t) => (
+              <option value="">Link Syllabus Topic (drives mocks)</option>
+              {scopedTopics.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name}
+                  {t.name} ({t.category})
                 </option>
               ))}
             </select>
@@ -646,7 +875,8 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
         {/* Task List */}
         {scopedTasks.length === 0 ? (
           <p className="py-4 text-center text-xs text-slate-500">
-            No {plannerScope} tasks planned for this slot yet.
+            No {plannerScope} targets planned for this slot yet. Link a Syllabus Topic above so
+            Daily &amp; Weekly Mocks pull directly from your schedule!
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -709,13 +939,13 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
         )}
       </div>
 
-      {/* 4. Topic-Wise Completeness Dashboard */}
+      {/* 4. Combined Syllabus & PYQ Completeness Dashboard */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
             <Target className="h-4 w-4 text-emerald-600" />
             <span>
-              Topic-Wise Completeness ({overallTopicCompleteness}% Overall)
+              Syllabus Completeness ({overallTopicCompleteness}% Combined Mastery)
             </span>
           </div>
           <button
@@ -741,8 +971,8 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
           <div className="border-t border-slate-100 p-4">
             {topicCompletenessRows.length === 0 ? (
               <p className="py-3 text-center text-xs text-slate-500">
-                Create topics in the <strong>Topics</strong> tab to track topic-wise syllabus
-                completeness here.
+                Create topics in the <strong>Syllabus Questions</strong> tab to track combined
+                Syllabus + PYQ completeness here.
               </p>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
@@ -753,35 +983,39 @@ export const StudyPlannerTab: React.FC<StudyPlannerTabProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-bold text-slate-900">{row.topic.name}</span>
-                      <span className="shrink-0 font-bold text-emerald-700">{row.pct}%</span>
+                      <span className="shrink-0 font-bold text-emerald-700">
+                        {row.completenessPct}%
+                      </span>
                     </div>
                     <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
                       <div
                         className="h-full rounded-full bg-emerald-500"
-                        style={{ width: `${row.pct}%` }}
+                        style={{ width: `${row.completenessPct}%` }}
                       />
                     </div>
                     <div className="mt-2 flex items-center justify-between text-[11px] text-slate-600">
                       <span>
-                        {row.mastered}/{row.total} mastered • {row.wrong} wrong
+                        {row.masteredCount}/{row.totalCount} mastered ({row.syllabusCount} Bank +{' '}
+                        {row.linkedPyqCount} PYQ) • {row.wrongCount} wrong
                       </span>
-                      {row.total > 0 && (
+                      {row.totalCount > 0 && (
                         <button
                           type="button"
                           onClick={() => {
                             const qs = buildTopicWiseExam(
                               [row.topic],
-                              Math.min(25, row.total),
-                              row.wrong > 0 ? 'previously-wrong' : 'all',
-                              true
+                              Math.min(25, row.totalCount),
+                              row.wrongCount > 0 ? 'previously-wrong' : 'all',
+                              true,
+                              examHeads
                             );
                             if (qs.length > 0) {
                               onStartExam(`Topic Revision: ${row.topic.name}`, qs);
                             }
                           }}
-                          className="font-semibold text-indigo-600 hover:underline"
+                          className="shrink-0 font-semibold text-indigo-600 hover:underline"
                         >
-                          {row.wrong > 0 ? `Revise Wrong (${row.wrong})` : 'Practice'}
+                          {row.wrongCount > 0 ? `Revise Wrong (${row.wrongCount})` : 'Practice'}
                         </button>
                       )}
                     </div>
