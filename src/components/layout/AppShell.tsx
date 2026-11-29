@@ -466,6 +466,7 @@ export const AppShell: React.FC = () => {
           {activeTab === 'results' && (
             <LatestResultsTab
               attempts={mergedAttempts}
+              examHeads={examHeads}
               onLaunchMock={handleOpenLauncher}
               onStartTargetedPractice={handleStartTargetedPractice}
               onDeleteAttempt={async (attemptId) => {
