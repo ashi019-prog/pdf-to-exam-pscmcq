@@ -442,9 +442,13 @@ export const AppShell: React.FC = () => {
 
           {activeTab === 'topics' && (
             <TopicWiseTab
+              examHeads={examHeads}
               onStartTopicExam={(title, topicQuestions) =>
                 handleStartTargetedPractice(title, topicQuestions)
               }
+              onDataChanged={() => {
+                void refreshData();
+              }}
               onStatusToast={showToast}
             />
           )}
