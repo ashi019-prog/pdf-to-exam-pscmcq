@@ -1,5 +1,6 @@
 import { OptionKey, QuestionTableData } from './exam';
 import { DuplicateMatch, ExamHead, ImportedPaperMeta } from './examHead';
+import { StudyPlannerSnapshot } from './studyPlanner';
 
 export interface ShareableQuestion {
   id: string;
@@ -10,6 +11,11 @@ export interface ShareableQuestion {
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
+  subject?: string;
+  topic?: string;
+  topicId?: string;
   imageDataUrl?: string;
   table?: QuestionTableData;
   addedAt: string;
@@ -27,11 +33,12 @@ export interface ExamSharePackage {
 }
 
 export interface FullBackupPackage {
-  schema: 'mcq-full-backup-v1';
+  schema: 'mcq-full-backup-v1' | 'mcq-full-backup-v2';
   exportedAt: string;
   examHeadCount: number;
   totalQuestions: number;
   examHeads: ExamSharePackage[];
+  studyPlanner?: StudyPlannerSnapshot;
 }
 
 export type ParsedImportFile =
