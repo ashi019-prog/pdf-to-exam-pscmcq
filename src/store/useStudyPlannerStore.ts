@@ -5,6 +5,7 @@ import {
   ExamCountdown,
   PlannerScope,
   PlannerTask,
+  StudyPlannerSnapshot,
   TopicBank,
   TopicQuestion,
   WeekdayKey,
@@ -20,6 +21,8 @@ export interface NewTopicQuestionInput {
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
 }
 
 interface StudyPlannerState {
@@ -27,9 +30,28 @@ interface StudyPlannerState {
   countdowns: ExamCountdown[];
   plannerTasks: PlannerTask[];
 
-  // Topic Bank actions
-  createTopic: (name: string, category: string, targetQuestions?: number) => TopicBank;
+  // Topic Bank (Syllabus) actions
+  createTopic: (
+    name: string,
+    category: string,
+    targetQuestions?: number,
+    options?: {
+      categoryId?: string;
+      studyNotes?: string;
+      keyFacts?: string[];
+      keywords?: string[];
+    }
+  ) => TopicBank;
   renameTopic: (topicId: string, name: string, category?: string, targetQuestions?: number) => void;
+  updateTopicDetails: (
+    topicId: string,
+    patch: Partial<
+      Pick<
+        TopicBank,
+        'name' | 'category' | 'categoryId' | 'studyNotes' | 'keyFacts' | 'keywords' | 'targetQuestions'
+      >
+    >
+  ) => void;
   deleteTopic: (topicId: string) => void;
   appendQuestionsToTopic: (
     topicId: string,
@@ -38,7 +60,12 @@ interface StudyPlannerState {
   updateTopicQuestion: (
     topicId: string,
     questionId: string,
-    patch: Partial<Pick<TopicQuestion, 'text' | 'options' | 'correctOption' | 'explanation'>>
+    patch: Partial<
+      Pick<
+        TopicQuestion,
+        'text' | 'options' | 'correctOption' | 'explanation' | 'background' | 'conceptTags'
+      >
+    >
   ) => void;
   deleteTopicQuestion: (topicId: string, questionId: string) => void;
   recordTopicOutcomes: (
@@ -46,7 +73,13 @@ interface StudyPlannerState {
   ) => void;
 
   // Exam Countdown actions
-  addCountdown: (examName: string, examDate: string, targetScore?: number, notes?: string) => void;
+  addCountdown: (
+    examName: string,
+    examDate: string,
+    targetScore?: number,
+    notes?: string,
+    categoryId?: string
+  ) => void;
   deleteCountdown: (countdownId: string) => void;
 
   // Daily / Weekly / Monthly Planner actions
@@ -57,10 +90,19 @@ interface StudyPlannerState {
     weekday?: WeekdayKey;
     monthKey?: string;
     topicId?: string;
+    topicIds?: string[];
   }) => void;
   togglePlannerTask: (taskId: string) => void;
   deletePlannerTask: (taskId: string) => void;
   clearCompletedTasks: (scope: PlannerScope) => void;
+
+  // Full Backup v2 non-destructive merge
+  mergeSnapshot: (snapshot: StudyPlannerSnapshot) => {
+    topicsAdded: number;
+    questionsAdded: number;
+    countdownsAdded: number;
+    tasksAdded: number;
+  };
 }
 
 export const useStudyPlannerStore = create<StudyPlannerState>()(
@@ -70,12 +112,16 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
       countdowns: [],
       plannerTasks: [],
 
-      createTopic: (name, category, targetQuestions = 50) => {
+      createTopic: (name, category, targetQuestions = 50, options) => {
         const now = new Date().toISOString();
         const created: TopicBank = {
           id: makeId('topic'),
           name: name.trim() || 'Untitled Topic',
           category: category.trim() || 'General',
+          categoryId: options && options.categoryId ? options.categoryId : undefined,
+          studyNotes: options && options.studyNotes ? options.studyNotes.trim() : undefined,
+          keyFacts: options && options.keyFacts ? options.keyFacts : undefined,
+          keywords: options && options.keywords ? options.keywords : undefined,
           targetQuestions: Math.max(10, Math.round(targetQuestions || 50)),
           createdAt: now,
           updatedAt: now,
@@ -102,6 +148,24 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
                   : t.targetQuestions,
               updatedAt: new Date().toISOString(),
               questions: t.questions.map((q) => ({ ...q, topicName: nextName })),
+            };
+          }),
+        })),
+
+      updateTopicDetails: (topicId, patch) =>
+        set((state) => ({
+          topics: state.topics.map((t) => {
+            if (t.id !== topicId) return t;
+            const nextName = patch.name !== undefined ? patch.name.trim() || t.name : t.name;
+            return {
+              ...t,
+              ...patch,
+              name: nextName,
+              updatedAt: new Date().toISOString(),
+              questions:
+                patch.name !== undefined
+                  ? t.questions.map((q) => ({ ...q, topicName: nextName }))
+                  : t.questions,
             };
           }),
         })),
@@ -146,6 +210,11 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
             },
             correctOption: item.correctOption,
             explanation: item.explanation ? item.explanation.trim() : undefined,
+            background: item.background ? item.background.trim() : undefined,
+            conceptTags:
+              item.conceptTags && item.conceptTags.length > 0
+                ? item.conceptTags.map((tag) => tag.trim()).filter(Boolean)
+                : undefined,
             addedAt: now,
             stats: {
               timesAttempted: 0,
@@ -224,8 +293,10 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
               return {
                 ...q,
                 stats: {
-                  timesAttempted: (q.stats ? q.stats.timesAttempted : 0) + (res === 'skipped' ? 0 : 1),
-                  timesCorrect: (q.stats ? q.stats.timesCorrect : 0) + (res === 'correct' ? 1 : 0),
+                  timesAttempted:
+                    (q.stats ? q.stats.timesAttempted : 0) + (res === 'skipped' ? 0 : 1),
+                  timesCorrect:
+                    (q.stats ? q.stats.timesCorrect : 0) + (res === 'correct' ? 1 : 0),
                   lastResult: res,
                   lastAttemptedAt: now,
                 },
@@ -236,12 +307,13 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         }));
       },
 
-      addCountdown: (examName, examDate, targetScore, notes) => {
+      addCountdown: (examName, examDate, targetScore, notes, categoryId) => {
         if (!examName.trim() || !examDate.trim()) return;
         const item: ExamCountdown = {
           id: makeId('cd'),
           examName: examName.trim(),
           examDate: examDate.trim(),
+          categoryId: categoryId || undefined,
           targetScore,
           notes: notes ? notes.trim() : undefined,
           createdAt: new Date().toISOString(),
@@ -269,6 +341,7 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
           weekday: input.weekday,
           monthKey: input.monthKey,
           topicId: input.topicId,
+          topicIds: input.topicIds,
           createdAt: new Date().toISOString(),
         };
         set((state) => ({
@@ -292,6 +365,81 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         set((state) => ({
           plannerTasks: state.plannerTasks.filter((t) => !(t.scope === scope && t.completed)),
         })),
+
+      mergeSnapshot: (snapshot) => {
+        const current = get();
+        let topicsAdded = 0;
+        let questionsAdded = 0;
+        let countdownsAdded = 0;
+        let tasksAdded = 0;
+
+        // 1. Merge Topics & Questions without duplicating existing questions
+        const nextTopics = current.topics.map((t) => ({ ...t, questions: [...t.questions] }));
+        for (const inc of snapshot.topics || []) {
+          const existing = nextTopics.find(
+            (t) =>
+              t.id === inc.id ||
+              (t.name.trim().toLowerCase() === inc.name.trim().toLowerCase() &&
+                t.category.trim().toLowerCase() === inc.category.trim().toLowerCase())
+          );
+
+          if (!existing) {
+            nextTopics.push(inc);
+            topicsAdded += 1;
+            questionsAdded += inc.questions.length;
+          } else {
+            const norms = new Set(
+              existing.questions.map((q) => q.normalizedText || normalizeQuestionText(q.text))
+            );
+            for (const q of inc.questions) {
+              const norm = q.normalizedText || normalizeQuestionText(q.text);
+              if (norm && norms.has(norm)) continue;
+              if (norm) norms.add(norm);
+              existing.questions.push({ ...q, topicId: existing.id, topicName: existing.name });
+              questionsAdded += 1;
+            }
+            if (!existing.studyNotes && inc.studyNotes) existing.studyNotes = inc.studyNotes;
+            if (!existing.categoryId && inc.categoryId) existing.categoryId = inc.categoryId;
+            if ((!existing.keywords || existing.keywords.length === 0) && inc.keywords) {
+              existing.keywords = inc.keywords;
+            }
+            if ((!existing.keyFacts || existing.keyFacts.length === 0) && inc.keyFacts) {
+              existing.keyFacts = inc.keyFacts;
+            }
+          }
+        }
+
+        // 2. Merge Countdowns
+        const nextCountdowns = [...current.countdowns];
+        const existingCdIds = new Set(nextCountdowns.map((c) => c.id));
+        for (const cd of snapshot.countdowns || []) {
+          if (!existingCdIds.has(cd.id)) {
+            nextCountdowns.push(cd);
+            existingCdIds.add(cd.id);
+            countdownsAdded += 1;
+          }
+        }
+        nextCountdowns.sort((a, b) => a.examDate.localeCompare(b.examDate));
+
+        // 3. Merge Planner Tasks
+        const nextTasks = [...current.plannerTasks];
+        const existingTaskIds = new Set(nextTasks.map((t) => t.id));
+        for (const task of snapshot.plannerTasks || []) {
+          if (!existingTaskIds.has(task.id)) {
+            nextTasks.push(task);
+            existingTaskIds.add(task.id);
+            tasksAdded += 1;
+          }
+        }
+
+        set({
+          topics: nextTopics,
+          countdowns: nextCountdowns,
+          plannerTasks: nextTasks,
+        });
+
+        return { topicsAdded, questionsAdded, countdownsAdded, tasksAdded };
+      },
     }),
     {
       name: 'psc-study-planner-and-topics-v1',
