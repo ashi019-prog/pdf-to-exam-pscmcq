@@ -33,6 +33,11 @@ export interface ExamQuestion {
   options: Record<OptionKey, string>;
   correctOption: OptionKey | null;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
+  categoryId?: string;
+  topicId?: string;
+  topicName?: string;
   imageDataUrl?: string;
   table?: QuestionTableData;
   warnings: ParseWarning[];
@@ -103,6 +108,11 @@ export interface QuestionReviewItem {
   confirmedOption: OptionKey | null;
   correctOption: OptionKey | null;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
+  categoryId?: string;
+  topicId?: string;
+  topicName?: string;
   imageDataUrl?: string;
   table?: QuestionTableData;
   paperLabel?: string;
