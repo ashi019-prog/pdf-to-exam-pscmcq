@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Award,
   BarChart3,
+  BookMarked,
   BookOpen,
+  CalendarClock,
   FilePlus2,
   GraduationCap,
   Play,
@@ -12,6 +14,7 @@ import {
 import { ExamQuestion, ExamResult } from '../../types/exam';
 import { ExamHead } from '../../types/examHead';
 import { useExamStore } from '../../store/useExamStore';
+import { useStudyPlannerStore } from '../../store/useStudyPlannerStore';
 import { listExamHeads } from '../../services/examHeadManager';
 import { localFolderStorage } from '../../services/localFolderStorage';
 import { FolderStatusBadge } from '../storage/FolderStatusBadge';
@@ -20,15 +23,19 @@ import { MockExamLauncher } from '../launcher/MockExamLauncher';
 import { HomeAnalyticsTab } from '../tabs/HomeAnalyticsTab';
 import { UploadCreateTab } from '../tabs/UploadCreateTab';
 import { MockTestsTab } from '../tabs/MockTestsTab';
+import { TopicWiseTab } from '../tabs/TopicWiseTab';
+import { StudyPlannerTab } from '../tabs/StudyPlannerTab';
 import { LatestResultsTab } from '../tabs/LatestResultsTab';
 import { SAMPLE_EXAM_QUESTIONS, SAMPLE_EXAM_TITLE } from '../../data/sampleExam';
 
-export type NavTabId = 'home' | 'create' | 'mock-tests' | 'results';
+export type NavTabId = 'home' | 'create' | 'mock-tests' | 'topics' | 'planner' | 'results';
 
 const TAB_HASHES: Record<NavTabId, string> = {
   home: '#home',
   create: '#create',
   'mock-tests': '#mock-tests',
+  topics: '#topics',
+  planner: '#planner',
   results: '#results',
 };
 
@@ -36,6 +43,8 @@ const TAB_TITLES: Record<NavTabId, string> = {
   home: 'Home — Exam Analytics',
   create: 'Upload & Exam Creation',
   'mock-tests': 'Mock Tests — Exam Heads',
+  topics: 'Topic-Wise MCQ Question Bank',
+  planner: 'Study Planner & Exam Countdowns',
   results: 'Latest Exam Results',
 };
 
@@ -43,6 +52,8 @@ function parseHashToTab(hash: string): NavTabId {
   const cleaned = hash.replace(/^#/, '').trim().toLowerCase();
   if (cleaned === 'create') return 'create';
   if (cleaned === 'mock-tests') return 'mock-tests';
+  if (cleaned === 'topics') return 'topics';
+  if (cleaned === 'planner') return 'planner';
   if (cleaned === 'results') return 'results';
   return 'home';
 }
@@ -74,6 +85,9 @@ export const AppShell: React.FC = () => {
   const discardActiveExam = useExamStore((state) => state.discardActiveExam);
   const deleteAttemptFromHistory = useExamStore((state) => state.deleteAttemptFromHistory);
   const clearAttemptHistory = useExamStore((state) => state.clearAttemptHistory);
+
+  const topicCount = useStudyPlannerStore((state) => state.topics.length);
+  const countdownCount = useStudyPlannerStore((state) => state.countdowns.length);
 
   const [activeTab, setActiveTab] = useState<NavTabId>(() =>
     typeof window !== 'undefined' ? parseHashToTab(window.location.hash) : 'home'
@@ -141,7 +155,7 @@ export const AppShell: React.FC = () => {
     return unsub;
   }, [refreshData]);
 
-  // Watch phase transitions: entering 'exam' opens fullscreen; finishing 'exam' -> 'results' navigates to Tab 4
+  // Watch phase transitions: entering 'exam' opens fullscreen; finishing 'exam' -> 'results' navigates to Results tab
   useEffect(() => {
     const prevPhase = prevPhaseRef.current;
     prevPhaseRef.current = phase;
@@ -243,6 +257,20 @@ export const AppShell: React.FC = () => {
       shortLabel: 'Mocks',
       icon: <BookOpen className="h-4 w-4" />,
       badge: examHeads.length > 0 ? examHeads.length : undefined,
+    },
+    {
+      id: 'topics',
+      label: 'Topic-Wise MCQ',
+      shortLabel: 'Topics',
+      icon: <BookMarked className="h-4 w-4" />,
+      badge: topicCount > 0 ? topicCount : undefined,
+    },
+    {
+      id: 'planner',
+      label: 'Study Planner',
+      shortLabel: 'Planner',
+      icon: <CalendarClock className="h-4 w-4" />,
+      badge: countdownCount > 0 ? countdownCount : undefined,
     },
     {
       id: 'results',
@@ -412,6 +440,25 @@ export const AppShell: React.FC = () => {
             />
           )}
 
+          {activeTab === 'topics' && (
+            <TopicWiseTab
+              onStartTopicExam={(title, topicQuestions) =>
+                handleStartTargetedPractice(title, topicQuestions)
+              }
+              onStatusToast={showToast}
+            />
+          )}
+
+          {activeTab === 'planner' && (
+            <StudyPlannerTab
+              examHeads={examHeads}
+              onStartExam={(title, mixedQuestions) =>
+                handleStartTargetedPractice(title, mixedQuestions)
+              }
+              onStatusToast={showToast}
+            />
+          )}
+
           {activeTab === 'results' && (
             <LatestResultsTab
               attempts={mergedAttempts}
@@ -433,7 +480,7 @@ export const AppShell: React.FC = () => {
       </div>
 
       {/* Mobile / Tablet Fixed Bottom Navigation Bar (< 1024px) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-slate-200 bg-white lg:hidden">
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
           return (
@@ -441,19 +488,19 @@ export const AppShell: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => navigateTab(item.id)}
-              className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-semibold ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${
                 isActive ? 'text-indigo-600' : 'text-slate-500'
               }`}
             >
               <span className="relative">
                 {item.icon}
                 {item.badge !== undefined && (
-                  <span className="absolute -right-2.5 -top-1.5 rounded-full bg-indigo-600 px-1 text-[9px] font-bold text-white">
+                  <span className="absolute -right-2.5 -top-1.5 rounded-full bg-indigo-600 px-1 text-[8px] font-bold text-white">
                     {item.badge}
                   </span>
                 )}
               </span>
-              <span>{item.shortLabel}</span>
+              <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
             </button>
           );
         })}
