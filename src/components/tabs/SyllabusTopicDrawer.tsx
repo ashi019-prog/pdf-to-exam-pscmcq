@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Search, X } from 'lucide-react';
-import { OPTION_KEYS, OptionKey } from '../../types/exam';
+import { Info, Plus, Search, X } from 'lucide-react';
+import { ExamQuestion, OPTION_KEYS, OptionKey } from '../../types/exam';
 import { ExamHead } from '../../types/examHead';
 import { TopicBank, TopicQuestion } from '../../types/studyPlanner';
 import { useStudyPlannerStore } from '../../store/useStudyPlannerStore';
 import { getLinkedPyqsForTopic } from '../../utils/syllabusLinker';
+import { QuestionInfoModal, QuestionInfoTarget } from '../common/QuestionInfoModal';
 
 export type DrawerTabMode = 'questions' | 'notes' | 'pyqs';
 
@@ -13,6 +14,7 @@ interface SyllabusTopicDrawerProps {
   examHeads: ExamHead[];
   initialTab: DrawerTabMode;
   onClose: () => void;
+  onPracticeRelated?: (title: string, questions: ExamQuestion[]) => void;
   onStatusToast?: (message: string) => void;
 }
 
@@ -21,6 +23,7 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
   examHeads,
   initialTab,
   onClose,
+  onPracticeRelated,
   onStatusToast,
 }) => {
   const updateTopicDetails = useStudyPlannerStore((s) => s.updateTopicDetails);
@@ -30,6 +33,7 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
 
   const [drawerTab, setDrawerTab] = useState<DrawerTabMode>(initialTab);
   const [drawerSearch, setDrawerSearch] = useState('');
+  const [infoTarget, setInfoTarget] = useState<QuestionInfoTarget | null>(null);
 
   // Manual question form
   const [addingManual, setAddingManual] = useState(false);
@@ -309,9 +313,32 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
                     <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                       PYQ • {item.examHeadName} #{idx + 1}
                     </span>
-                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                      Key: {item.question.correctOption}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInfoTarget({
+                            id: item.question.id,
+                            text: item.question.text,
+                            options: item.question.options,
+                            correctOption: item.question.correctOption,
+                            explanation: item.question.explanation,
+                            background: item.question.background,
+                            conceptTags: item.question.conceptTags,
+                            topicId: topic.id,
+                            topicName: topic.name,
+                            sourceLabel: `PYQ • ${item.examHeadName}`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+                      >
+                        <Info className="h-3 w-3" />
+                        Info
+                      </button>
+                      <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        Key: {item.question.correctOption}
+                      </span>
+                    </div>
                   </div>
                   <p className="mt-2 whitespace-pre-wrap font-medium text-slate-900">
                     {item.question.text}
@@ -464,6 +491,27 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInfoTarget({
+                                id: q.id,
+                                text: q.text,
+                                options: q.options,
+                                correctOption: q.correctOption,
+                                explanation: q.explanation,
+                                background: q.background,
+                                conceptTags: q.conceptTags,
+                                topicId: topic.id,
+                                topicName: topic.name,
+                                sourceLabel: `Syllabus • ${topic.name}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            <Info className="h-3 w-3" />
+                            Info
+                          </button>
                           {isEditing ? (
                             <>
                               <button
@@ -608,6 +656,21 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
           </>
         )}
       </div>
+
+      {/* 'i' Info Popup Modal */}
+      <QuestionInfoModal
+        question={infoTarget}
+        examHeads={examHeads}
+        onClose={() => setInfoTarget(null)}
+        onPracticeRelated={
+          onPracticeRelated
+            ? (title, qs) => {
+                onClose();
+                onPracticeRelated(title, qs);
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };
