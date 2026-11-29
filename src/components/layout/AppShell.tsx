@@ -72,6 +72,8 @@ export const AppShell: React.FC = () => {
   const storeAttempts = useExamStore((state) => state.attemptHistory);
   const loadSavedExamPackage = useExamStore((state) => state.loadSavedExamPackage);
   const discardActiveExam = useExamStore((state) => state.discardActiveExam);
+  const deleteAttemptFromHistory = useExamStore((state) => state.deleteAttemptFromHistory);
+  const clearAttemptHistory = useExamStore((state) => state.clearAttemptHistory);
 
   const [activeTab, setActiveTab] = useState<NavTabId>(() =>
     typeof window !== 'undefined' ? parseHashToTab(window.location.hash) : 'home'
@@ -415,6 +417,16 @@ export const AppShell: React.FC = () => {
               attempts={mergedAttempts}
               onLaunchMock={handleOpenLauncher}
               onStartTargetedPractice={handleStartTargetedPractice}
+              onDeleteAttempt={async (attemptId) => {
+                deleteAttemptFromHistory(attemptId);
+                await localFolderStorage.deleteAttemptResult(attemptId);
+                await refreshData();
+              }}
+              onClearHistory={async () => {
+                clearAttemptHistory();
+                await localFolderStorage.clearAttemptResults();
+                await refreshData();
+              }}
             />
           )}
         </main>
