@@ -33,8 +33,8 @@ export type NavTabId = 'home' | 'create' | 'mock-tests' | 'topics' | 'planner' |
 const TAB_HASHES: Record<NavTabId, string> = {
   home: '#home',
   create: '#create',
-  'mock-tests': '#mock-tests',
-  topics: '#topics',
+  'mock-tests': '#pyq',
+  topics: '#syllabus',
   planner: '#planner',
   results: '#results',
 };
@@ -42,8 +42,8 @@ const TAB_HASHES: Record<NavTabId, string> = {
 const TAB_TITLES: Record<NavTabId, string> = {
   home: 'Home — Exam Analytics',
   create: 'Upload & Exam Creation',
-  'mock-tests': 'Mock Tests — Exam Heads',
-  topics: 'Topic-Wise MCQ Question Bank',
+  'mock-tests': 'PYQ — Categories',
+  topics: 'Syllabus Questions',
   planner: 'Study Planner & Exam Countdowns',
   results: 'Latest Exam Results',
 };
@@ -51,8 +51,8 @@ const TAB_TITLES: Record<NavTabId, string> = {
 function parseHashToTab(hash: string): NavTabId {
   const cleaned = hash.replace(/^#/, '').trim().toLowerCase();
   if (cleaned === 'create') return 'create';
-  if (cleaned === 'mock-tests') return 'mock-tests';
-  if (cleaned === 'topics') return 'topics';
+  if (cleaned === 'mock-tests' || cleaned === 'pyq') return 'mock-tests';
+  if (cleaned === 'topics' || cleaned === 'syllabus') return 'topics';
   if (cleaned === 'planner') return 'planner';
   if (cleaned === 'results') return 'results';
   return 'home';
@@ -144,7 +144,7 @@ export const AppShell: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
-  // Load Exam Heads & attempt history + subscribe to storage updates
+  // Load Categories (Exam Heads) & attempt history + subscribe to storage updates
   useEffect(() => {
     void localFolderStorage.checkStoredFolder().then(() => {
       void refreshData();
@@ -253,15 +253,15 @@ export const AppShell: React.FC = () => {
     },
     {
       id: 'mock-tests',
-      label: 'Mock Tests',
-      shortLabel: 'Mocks',
+      label: 'PYQ',
+      shortLabel: 'PYQ',
       icon: <BookOpen className="h-4 w-4" />,
       badge: examHeads.length > 0 ? examHeads.length : undefined,
     },
     {
       id: 'topics',
-      label: 'Topic-Wise MCQ',
-      shortLabel: 'Topics',
+      label: 'Syllabus Questions',
+      shortLabel: 'Syllabus',
       icon: <BookMarked className="h-4 w-4" />,
       badge: topicCount > 0 ? topicCount : undefined,
     },
