@@ -7,6 +7,7 @@ import {
   Clock,
   Download,
   History,
+  Info,
   ListChecks,
   MinusCircle,
   RotateCcw,
@@ -22,6 +23,7 @@ import {
   OPTION_KEYS,
   QuestionReviewItem,
 } from '../../types/exam';
+import { ExamHead } from '../../types/examHead';
 import {
   buildResultsCsv,
   formatDurationReadable,
@@ -29,9 +31,11 @@ import {
   roundScore,
   WRONG_MARK,
 } from '../../utils/scoring';
+import { QuestionInfoModal, QuestionInfoTarget } from '../common/QuestionInfoModal';
 
 interface LatestResultsTabProps {
   attempts: ExamResult[];
+  examHeads: ExamHead[];
   onLaunchMock: (examHeadId?: string) => void;
   onStartTargetedPractice: (
     title: string,
@@ -51,6 +55,11 @@ function convertReviewItemToQuestion(item: QuestionReviewItem, index: number): E
     options: { ...item.options },
     correctOption: item.correctOption,
     explanation: item.explanation,
+    background: item.background,
+    conceptTags: item.conceptTags,
+    categoryId: item.categoryId,
+    topicId: item.topicId,
+    topicName: item.topicName,
     imageDataUrl: item.imageDataUrl,
     table: item.table,
     paperLabel: item.paperLabel,
@@ -61,6 +70,7 @@ function convertReviewItemToQuestion(item: QuestionReviewItem, index: number): E
 
 export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
   attempts,
+  examHeads,
   onLaunchMock,
   onStartTargetedPractice,
   onDeleteAttempt,
@@ -75,6 +85,9 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
   const [historyExpanded, setHistoryExpanded] = useState<boolean>(false);
   const [scorecardExpanded, setScorecardExpanded] = useState<boolean>(true);
   const [questionsExpanded, setQuestionsExpanded] = useState<boolean>(true);
+
+  // 'i' Info Popup state
+  const [infoTarget, setInfoTarget] = useState<QuestionInfoTarget | null>(null);
 
   // Delete / Clear confirmation state
   const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
@@ -653,9 +666,37 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
                               {item.paperLabel}
                             </span>
                           )}
+                          {item.topicName && (
+                            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                              {item.topicName}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2 text-xs font-bold">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInfoTarget({
+                                id: item.sourceQuestionId,
+                                text: item.questionText,
+                                options: item.options,
+                                correctOption: item.correctOption,
+                                explanation: item.explanation,
+                                background: item.background,
+                                conceptTags: item.conceptTags,
+                                topicId: item.topicId,
+                                topicName: item.topicName,
+                                sourceLabel: item.paperLabel,
+                              })
+                            }
+                            title="View Explanation, Topic Background Notes & Related Questions"
+                            className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            <Info className="h-3.5 w-3.5" />
+                            Info
+                          </button>
+
                           {item.outcome === 'correct' && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
                               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -776,6 +817,14 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* 'i' Info Popup Modal */}
+      <QuestionInfoModal
+        question={infoTarget}
+        examHeads={examHeads}
+        onClose={() => setInfoTarget(null)}
+        onPracticeRelated={(title, relatedQs) => onStartTargetedPractice(title, relatedQs)}
+      />
     </div>
   );
 };
