@@ -16,9 +16,11 @@ import { computeQuestionWarnings } from '../utils/pdfParser';
 import { gradeExam, shuffleQuestions } from '../utils/scoring';
 import { localFolderStorage } from '../services/localFolderStorage';
 import {
+  listExamHeads,
   QuestionOutcomeUpdate,
   updateQuestionStatsAfterExam,
 } from '../services/examHeadManager';
+import { useStudyPlannerStore } from './useStudyPlannerStore';
 
 interface SlateCanvasState {
   strokes: SlateStroke[];
@@ -154,7 +156,7 @@ function persistAttemptAndStats(
 ): void {
   void localFolderStorage.saveAttemptResult(record).catch(() => {});
 
-  if (examHeadId && record.items && record.items.length > 0) {
+  if (record.items && record.items.length > 0) {
     const outcomes: QuestionOutcomeUpdate[] = [];
     for (const item of record.items) {
       if (item.sourceQuestionId) {
@@ -164,8 +166,27 @@ function persistAttemptAndStats(
         });
       }
     }
+
     if (outcomes.length > 0) {
-      void updateQuestionStatsAfterExam(examHeadId, outcomes).catch(() => {});
+      // Update Topic-Wise MCQ Bank completeness & stats
+      useStudyPlannerStore.getState().recordTopicOutcomes(outcomes);
+
+      if (examHeadId) {
+        void updateQuestionStatsAfterExam(examHeadId, outcomes).catch(() => {});
+      } else {
+        // Mixed exams (Daily/Weekly/Revision) can pull PYQs from multiple Exam Heads
+        const outcomeIds = new Set(outcomes.map((o) => o.questionId));
+        void listExamHeads()
+          .then((heads) => {
+            for (const head of heads) {
+              const matching = head.questions.some((q) => outcomeIds.has(q.id));
+              if (matching) {
+                void updateQuestionStatsAfterExam(head.id, outcomes).catch(() => {});
+              }
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 }
