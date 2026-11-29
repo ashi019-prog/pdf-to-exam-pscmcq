@@ -158,6 +158,22 @@ function getCapacitorFs(): CapacitorFilesystemPlugin | null {
   return cap.Plugins && cap.Plugins.Filesystem ? cap.Plugins.Filesystem : null;
 }
 
+async function requestPersistentStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.storage) return false;
+  try {
+    if (typeof navigator.storage.persisted === 'function') {
+      const already = await navigator.storage.persisted();
+      if (already) return true;
+    }
+    if (typeof navigator.storage.persist === 'function') {
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore unsupported environments
+  }
+  return false;
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -353,6 +369,7 @@ class LocalStorageEngine {
     }
 
     if (!this.isSupported()) {
+      await requestPersistentStorage();
       this.status = 'fallback';
       this.folderName = null;
       this.notify();
@@ -385,6 +402,7 @@ class LocalStorageEngine {
     }
 
     if (!this.isSupported()) {
+      await requestPersistentStorage();
       this.status = 'fallback';
       this.folderName = null;
       this.notify();
