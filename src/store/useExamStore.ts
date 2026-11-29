@@ -69,6 +69,7 @@ interface ExamStoreState {
   discardActiveExam: () => void;
   retakeExam: (shuffle?: boolean | unknown) => void;
   resetAll: () => void;
+  deleteAttemptFromHistory: (attemptId: string) => void;
   clearAttemptHistory: () => void;
 
   goToQuestion: (index: number) => void;
@@ -411,6 +412,10 @@ export const useExamStore = create<ExamStoreState>()(
           attemptHistory: state.attemptHistory,
         })),
 
+      deleteAttemptFromHistory: (attemptId) =>
+        set((state) => ({
+          attemptHistory: state.attemptHistory.filter((item) => item.id !== attemptId),
+        })),
       clearAttemptHistory: () => set({ attemptHistory: [] }),
 
       goToQuestion: (index) =>
