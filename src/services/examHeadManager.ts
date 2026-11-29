@@ -16,7 +16,7 @@ function generateId(): string {
 }
 
 /**
- * Normalizes any stored ExamHead JSON (including earlier ExamHeadFile format) into the unified ExamHead schema.
+ * Normalizes any stored Category (ExamHead) JSON into the unified ExamHead schema.
  */
 function normalizeStoredExamHead(raw: unknown): ExamHead | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -45,7 +45,8 @@ function normalizeStoredExamHead(raw: unknown): ExamHead | null {
     return {
       paperId: typeof rec.paperId === 'string' ? rec.paperId : generateId(),
       paperLabel: typeof rec.paperLabel === 'string' ? rec.paperLabel : 'Imported Paper',
-      examYear: typeof rec.examYear === 'string' && rec.examYear.trim() ? rec.examYear.trim() : undefined,
+      examYear:
+        typeof rec.examYear === 'string' && rec.examYear.trim() ? rec.examYear.trim() : undefined,
       importedAt: typeof rec.importedAt === 'string' ? rec.importedAt : createdAt,
       parsedCount: typeof rec.parsedCount === 'number' ? rec.parsedCount : count,
       duplicatesRemoved: typeof rec.duplicatesRemoved === 'number' ? rec.duplicatesRemoved : 0,
@@ -66,6 +67,10 @@ function normalizeStoredExamHead(raw: unknown): ExamHead | null {
       timesAttempted: 0,
       timesCorrect: 0,
     };
+    const conceptTags = Array.isArray(rec.conceptTags)
+      ? rec.conceptTags.filter((t): t is string => typeof t === 'string' && Boolean(t.trim()))
+      : undefined;
+
     return {
       id: typeof rec.id === 'string' ? rec.id : generateId(),
       poolNumber:
@@ -89,6 +94,10 @@ function normalizeStoredExamHead(raw: unknown): ExamHead | null {
       },
       correctOption: (rec.correctOption as OptionKey) ?? 'A',
       explanation: typeof rec.explanation === 'string' ? rec.explanation : undefined,
+      background: typeof rec.background === 'string' ? rec.background : undefined,
+      conceptTags: conceptTags && conceptTags.length > 0 ? conceptTags : undefined,
+      topicId: typeof rec.topicId === 'string' ? rec.topicId : undefined,
+      topicName: typeof rec.topicName === 'string' ? rec.topicName : undefined,
       imageDataUrl: typeof rec.imageDataUrl === 'string' ? rec.imageDataUrl : undefined,
       table: rec.table as PooledQuestion['table'],
       addedAt: typeof rec.addedAt === 'string' ? rec.addedAt : createdAt,
@@ -146,7 +155,7 @@ export async function getExamHead(
 }
 
 /**
- * Creates a new Exam Head JSON file in exam-heads/. Blocks accidental overwrites of an existing Exam Head.
+ * Creates a new Category (Exam Head) JSON file in exam-heads/. Blocks accidental overwrites.
  */
 export async function createExamHead(
   name: string,
@@ -154,13 +163,13 @@ export async function createExamHead(
 ): Promise<ExamHead> {
   const trimmedName = name.trim();
   if (!trimmedName) {
-    throw new Error('Exam Head name cannot be empty.');
+    throw new Error('Category name cannot be empty.');
   }
 
   const slug = slugifyExamHead(trimmedName);
   const existing = await getExamHead(slug, adapter);
   if (existing) {
-    throw new Error(`An Exam Head named "${existing.name}" already exists.`);
+    throw new Error(`A Category named "${existing.name}" already exists.`);
   }
 
   const now = new Date().toISOString();
@@ -185,7 +194,7 @@ export interface AppendPaperMetaInput {
 }
 
 /**
- * Strictly non-destructive append: loads existing ExamHead, preserves every existing question,
+ * Strictly non-destructive append: loads existing Category (ExamHead), preserves every existing question,
  * validates all incoming options A–D and embedded correctOption, assigns sequential poolNumber,
  * verifies merged count, and writes atomically.
  */
@@ -197,7 +206,7 @@ export async function appendPaperToExamHead(
 ): Promise<ExamHead> {
   const existing = await getExamHead(examHeadId, adapter);
   if (!existing) {
-    throw new Error(`Exam Head "${examHeadId}" was not found.`);
+    throw new Error(`Category "${examHeadId}" was not found.`);
   }
 
   // Validate every incoming question has complete options A–D and an embedded correctOption
@@ -239,6 +248,10 @@ export async function appendPaperToExamHead(
     },
     correctOption: q.correctOption as OptionKey,
     explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    topicId: q.topicId,
+    topicName: q.topicName,
     imageDataUrl: q.imageDataUrl,
     table: q.table,
     addedAt: now,
@@ -291,7 +304,7 @@ export async function deleteQuestionFromExamHead(
 ): Promise<ExamHead> {
   const existing = await getExamHead(examHeadId, adapter);
   if (!existing) {
-    throw new Error(`Exam Head "${examHeadId}" was not found.`);
+    throw new Error(`Category "${examHeadId}" was not found.`);
   }
 
   const remaining = existing.questions
@@ -314,12 +327,24 @@ export async function deleteQuestionFromExamHead(
 export async function updateQuestionInExamHead(
   examHeadId: string,
   questionId: string,
-  patch: Partial<Pick<PooledQuestion, 'text' | 'options' | 'correctOption' | 'explanation'>>,
+  patch: Partial<
+    Pick<
+      PooledQuestion,
+      | 'text'
+      | 'options'
+      | 'correctOption'
+      | 'explanation'
+      | 'background'
+      | 'conceptTags'
+      | 'topicId'
+      | 'topicName'
+    >
+  >,
   adapter: ExamHeadStorageAdapter = defaultAdapter
 ): Promise<ExamHead> {
   const existing = await getExamHead(examHeadId, adapter);
   if (!existing) {
-    throw new Error(`Exam Head "${examHeadId}" was not found.`);
+    throw new Error(`Category "${examHeadId}" was not found.`);
   }
 
   const updatedQuestions = existing.questions.map((q) => {
@@ -342,6 +367,41 @@ export async function updateQuestionInExamHead(
 
   await adapter.writeRaw(existing.id, updated);
   return updated;
+}
+
+export async function bulkLinkQuestionsToTopics(
+  examHeadId: string,
+  links: Array<{ questionId: string; topicId: string; topicName: string }>,
+  adapter: ExamHeadStorageAdapter = defaultAdapter
+): Promise<{ updatedHead: ExamHead; linkedCount: number }> {
+  const existing = await getExamHead(examHeadId, adapter);
+  if (!existing) {
+    throw new Error(`Category "${examHeadId}" was not found.`);
+  }
+  const linkMap = new Map<string, { topicId: string; topicName: string }>();
+  for (const item of links) {
+    linkMap.set(item.questionId, { topicId: item.topicId, topicName: item.topicName });
+  }
+  let linkedCount = 0;
+  const updatedQuestions = existing.questions.map((q) => {
+    const match = linkMap.get(q.id);
+    if (!match) return q;
+    linkedCount += 1;
+    return {
+      ...q,
+      topicId: match.topicId,
+      topicName: match.topicName,
+    };
+  });
+  const updatedHead: ExamHead = {
+    ...existing,
+    updatedAt: new Date().toISOString(),
+    questions: updatedQuestions,
+  };
+  if (linkedCount > 0) {
+    await adapter.writeRaw(existing.id, updatedHead);
+  }
+  return { updatedHead, linkedCount };
 }
 
 export interface QuestionOutcomeUpdate {
@@ -402,11 +462,11 @@ export async function renameExamHead(
 ): Promise<ExamHead> {
   const trimmed = newName.trim();
   if (!trimmed) {
-    throw new Error('Exam Head name cannot be empty.');
+    throw new Error('Category name cannot be empty.');
   }
   const existing = await getExamHead(examHeadId, adapter);
   if (!existing) {
-    throw new Error(`Exam Head "${examHeadId}" was not found.`);
+    throw new Error(`Category "${examHeadId}" was not found.`);
   }
   const updated: ExamHead = {
     ...existing,
@@ -424,7 +484,7 @@ export async function deletePaperBatchFromExamHead(
 ): Promise<ExamHead> {
   const existing = await getExamHead(examHeadId, adapter);
   if (!existing) {
-    throw new Error(`Exam Head "${examHeadId}" was not found.`);
+    throw new Error(`Category "${examHeadId}" was not found.`);
   }
 
   const remainingPapers = existing.importedPapers.filter((p) => p.paperId !== paperId);
