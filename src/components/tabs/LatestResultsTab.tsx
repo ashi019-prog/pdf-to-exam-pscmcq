@@ -7,10 +7,12 @@ import {
   Clock,
   Download,
   History,
+  ListChecks,
   MinusCircle,
   RotateCcw,
   Shuffle,
   Target,
+  Trash2,
   XCircle,
 } from 'lucide-react';
 import {
@@ -36,6 +38,8 @@ interface LatestResultsTabProps {
     questions: ExamQuestion[],
     examHeadId?: string
   ) => void;
+  onDeleteAttempt: (attemptId: string) => Promise<void>;
+  onClearHistory: () => Promise<void>;
 }
 
 type ReviewFilter = 'all' | 'correct' | 'wrong' | 'skipped' | 'overtime';
@@ -59,16 +63,24 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
   attempts,
   onLaunchMock,
   onStartTargetedPractice,
+  onDeleteAttempt,
+  onClearHistory,
 }) => {
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>(
     attempts.length > 0 ? attempts[0].id : ''
   );
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
-  // Minimize / Expand controls
+  // Minimize / Expand controls (section-level)
   const [historyExpanded, setHistoryExpanded] = useState<boolean>(false);
   const [scorecardExpanded, setScorecardExpanded] = useState<boolean>(true);
-  const [minimizedQuestions, setMinimizedQuestions] = useState<Record<number, boolean>>({});
+  const [questionsExpanded, setQuestionsExpanded] = useState<boolean>(true);
+
+  // Delete / Clear confirmation state
+  const [confirmClearAll, setConfirmClearAll] = useState<boolean>(false);
+  const [clearingAll, setClearingAll] = useState<boolean>(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (attempts.length === 0) {
@@ -145,24 +157,29 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
   const handleSelectAttempt = (attemptId: string, nextFilter: ReviewFilter = 'all') => {
     setSelectedAttemptId(attemptId);
     setFilter(nextFilter);
-    setMinimizedQuestions({});
+    setConfirmDeleteId(null);
   };
 
-  const handleToggleAllQuestions = (collapseAll: boolean) => {
-    if (!collapseAll) {
-      setMinimizedQuestions({});
-      return;
+  const handleDeleteSingle = async (attemptId: string) => {
+    setDeletingId(attemptId);
+    try {
+      await onDeleteAttempt(attemptId);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
     }
-    const nextMap: Record<number, boolean> = {};
-    for (const item of filteredItems) {
-      nextMap[item.questionNumber] = true;
-    }
-    setMinimizedQuestions(nextMap);
   };
 
-  const allFilteredMinimized =
-    filteredItems.length > 0 &&
-    filteredItems.every((item) => Boolean(minimizedQuestions[item.questionNumber]));
+  const handleClearAllHistory = async () => {
+    setClearingAll(true);
+    try {
+      await onClearHistory();
+      setConfirmClearAll(false);
+      setHistoryExpanded(false);
+    } finally {
+      setClearingAll(false);
+    }
+  };
 
   const handlePracticeMissed = () => {
     if (missedItems.length === 0) return;
@@ -220,7 +237,7 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* A. Collapsible Exam History Panel */}
+      {/* A. Collapsible Exam History Panel with Individual & Full Clear */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
@@ -232,7 +249,7 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
             <select
               value={activeAttempt.id}
               onChange={(e) => handleSelectAttempt(e.target.value, 'all')}
-              className="max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none sm:min-w-[260px]"
+              className="max-w-xs rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none sm:min-w-[240px]"
             >
               {attempts.map((a, idx) => (
                 <option key={a.id} value={a.id}>
@@ -260,6 +277,36 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
                 </>
               )}
             </button>
+
+            {confirmClearAll ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs">
+                <span className="font-semibold text-rose-800">Clear all?</span>
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={() => void handleClearAllHistory()}
+                  className="rounded-lg bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:bg-rose-300"
+                >
+                  {clearingAll ? 'Clearing...' : 'Confirm'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(false)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAll(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear All
+              </button>
+            )}
           </div>
         </div>
 
@@ -267,6 +314,8 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
           <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto border-t border-slate-100">
             {attempts.map((a, idx) => {
               const isSelected = a.id === activeAttempt.id;
+              const isConfirmingDelete = confirmDeleteId === a.id;
+
               return (
                 <div
                   key={a.id}
@@ -296,12 +345,13 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {a.wrongCount > 0 && (
                       <button
                         type="button"
                         onClick={() => {
                           handleSelectAttempt(a.id, 'wrong');
+                          setQuestionsExpanded(true);
                           setHistoryExpanded(false);
                         }}
                         className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
@@ -319,6 +369,36 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
                     >
                       Open
                     </button>
+
+                    {isConfirmingDelete ? (
+                      <div className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-0.5">
+                        <button
+                          type="button"
+                          disabled={deletingId === a.id}
+                          onClick={() => void handleDeleteSingle(a.id)}
+                          className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:bg-rose-300"
+                        >
+                          {deletingId === a.id ? 'Deleting...' : 'Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-600"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(a.id)}
+                        title="Delete this exam from history"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Delete
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -355,23 +435,25 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setScorecardExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-          >
-            {scorecardExpanded ? (
-              <>
-                Minimize Scorecard
-                <ChevronUp className="h-3.5 w-3.5" />
-              </>
-            ) : (
-              <>
-                Expand Scorecard
-                <ChevronDown className="h-3.5 w-3.5" />
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setScorecardExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              {scorecardExpanded ? (
+                <>
+                  Minimize Scorecard
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Expand Scorecard
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {scorecardExpanded && (
@@ -486,131 +568,115 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
         )}
       </div>
 
-      {/* C. Filterable & Collapsible Question-by-Question Review List */}
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {filterTabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                  filter === tab.id
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {tab.label} ({tab.count})
-              </button>
-            ))}
+      {/* C. Collapsible Whole Question-by-Question Review Section */}
+      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <ListChecks className="h-4 w-4 text-indigo-600" />
+            <span>Attempted Questions Review ({reviewItems.length} Questions)</span>
+            {!questionsExpanded && activeAttempt.wrongCount > 0 && (
+              <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                {activeAttempt.wrongCount} Wrong
+              </span>
+            )}
           </div>
 
-          {filteredItems.length > 0 && (
-            <button
-              type="button"
-              onClick={() => handleToggleAllQuestions(!allFilteredMinimized)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              {allFilteredMinimized ? (
-                <>
-                  Expand All
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </>
-              ) : (
-                <>
-                  Minimize All
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </>
-              )}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setQuestionsExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            {questionsExpanded ? (
+              <>
+                Minimize Questions
+                <ChevronUp className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                Expand Questions
+                <ChevronDown className="h-3.5 w-3.5" />
+              </>
+            )}
+          </button>
         </div>
 
-        {reviewItems.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
-            Detailed question-by-question breakdown is available for exams completed after this
-            update.
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
-            No questions match this filter.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredItems.map((item) => {
-              const isMinimized = Boolean(minimizedQuestions[item.questionNumber]);
-              const marksLabel =
-                item.marksAwarded > 0
-                  ? '+1.00'
-                  : item.marksAwarded < 0
-                  ? item.marksAwarded.toFixed(2)
-                  : '0.00';
-
-              return (
-                <div
-                  key={item.questionNumber}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+        {questionsExpanded && (
+          <div className="space-y-4 border-t border-slate-100 p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                    filter === tab.id
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                      <span className="inline-flex h-7 min-w-[2.4rem] items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-bold text-white">
-                        Q{item.questionNumber}
-                      </span>
-                      {item.paperLabel && (
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                          {item.paperLabel}
-                        </span>
-                      )}
-                      {isMinimized && (
-                        <span className="truncate text-xs font-medium text-slate-700 max-w-md">
-                          {item.questionText}
-                        </span>
-                      )}
-                    </div>
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
+            </div>
 
-                    <div className="flex items-center gap-2 text-xs font-bold">
-                      {item.outcome === 'correct' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Correct ({marksLabel})
-                        </span>
-                      )}
-                      {item.outcome === 'wrong' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">
-                          <XCircle className="h-3.5 w-3.5" />
-                          Wrong ({marksLabel})
-                        </span>
-                      )}
-                      {item.outcome === 'skipped' && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
-                          <MinusCircle className="h-3.5 w-3.5" />
-                          Skipped ({marksLabel})
-                        </span>
-                      )}
+            {reviewItems.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                Detailed question-by-question breakdown is available for exams completed after this
+                update.
+              </div>
+            ) : filteredItems.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                No questions match this filter.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredItems.map((item) => {
+                  const marksLabel =
+                    item.marksAwarded > 0
+                      ? '+1.00'
+                      : item.marksAwarded < 0
+                      ? item.marksAwarded.toFixed(2)
+                      : '0.00';
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMinimizedQuestions((prev) => ({
-                            ...prev,
-                            [item.questionNumber]: !prev[item.questionNumber],
-                          }))
-                        }
-                        title={isMinimized ? 'Expand question' : 'Minimize question'}
-                        className="rounded-lg border border-slate-200 p-1 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-                      >
-                        {isMinimized ? (
-                          <ChevronDown className="h-4 w-4" />
-                        ) : (
-                          <ChevronUp className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
+                  return (
+                    <div
+                      key={item.questionNumber}
+                      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex h-7 min-w-[2.4rem] items-center justify-center rounded-lg bg-slate-900 px-2 text-xs font-bold text-white">
+                            Q{item.questionNumber}
+                          </span>
+                          {item.paperLabel && (
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                              {item.paperLabel}
+                            </span>
+                          )}
+                        </div>
 
-                  {!isMinimized && (
-                    <>
+                        <div className="flex items-center gap-2 text-xs font-bold">
+                          {item.outcome === 'correct' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Correct ({marksLabel})
+                            </span>
+                          )}
+                          {item.outcome === 'wrong' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">
+                              <XCircle className="h-3.5 w-3.5" />
+                              Wrong ({marksLabel})
+                            </span>
+                          )}
+                          {item.outcome === 'skipped' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                              <MinusCircle className="h-3.5 w-3.5" />
+                              Skipped ({marksLabel})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
                       <p className="mt-3 whitespace-pre-wrap text-sm font-medium leading-relaxed text-slate-900">
                         {item.questionText}
                       </p>
@@ -702,11 +768,11 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
                           )}
                         </div>
                       </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
