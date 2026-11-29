@@ -12,6 +12,8 @@ import {
   ParsedImportFile,
   ShareableQuestion,
 } from '../types/sharePackage';
+import { StudyPlannerSnapshot } from '../types/studyPlanner';
+import { useStudyPlannerStore } from '../store/useStudyPlannerStore';
 import { detectDuplicates, normalizeQuestionText } from '../utils/duplicateDetector';
 import {
   appendPaperToExamHead,
@@ -49,6 +51,17 @@ function validateQuestionItem(item: unknown, index: number): ShareableQuestion {
     throw new Error(`Question #${index + 1} is missing a valid correctOption (A, B, C, or D).`);
   }
 
+  const rawTags = Array.isArray(rec.conceptTags)
+    ? rec.conceptTags
+    : Array.isArray(rec.tags)
+    ? rec.tags
+    : undefined;
+  const conceptTags = rawTags
+    ? rawTags
+        .filter((t): t is string => typeof t === 'string' && Boolean(t.trim()))
+        .map((t) => t.trim())
+    : undefined;
+
   return {
     id:
       typeof rec.id === 'string' && rec.id.trim()
@@ -67,6 +80,16 @@ function validateQuestionItem(item: unknown, index: number): ShareableQuestion {
     options: cleanOptions,
     correctOption: correct as OptionKey,
     explanation: typeof rec.explanation === 'string' ? rec.explanation : undefined,
+    background: typeof rec.background === 'string' ? rec.background : undefined,
+    conceptTags: conceptTags && conceptTags.length > 0 ? conceptTags : undefined,
+    subject: typeof rec.subject === 'string' && rec.subject.trim() ? rec.subject.trim() : undefined,
+    topic:
+      typeof rec.topic === 'string' && rec.topic.trim()
+        ? rec.topic.trim()
+        : typeof rec.topicName === 'string' && rec.topicName.trim()
+        ? rec.topicName.trim()
+        : undefined,
+    topicId: typeof rec.topicId === 'string' && rec.topicId.trim() ? rec.topicId.trim() : undefined,
     imageDataUrl: typeof rec.imageDataUrl === 'string' ? rec.imageDataUrl : undefined,
     table: rec.table as ShareableQuestion['table'],
     addedAt: typeof rec.addedAt === 'string' ? rec.addedAt : new Date().toISOString(),
@@ -79,7 +102,7 @@ function validateSinglePackageObject(obj: Record<string, unknown>): ExamSharePac
     const examHeadName =
       typeof obj.examHeadName === 'string' ? obj.examHeadName.trim() : '';
     if (!examHeadName) {
-      throw new Error('Share package is missing examHeadName.');
+      throw new Error('Share package is missing category / examHeadName.');
     }
     if (!Array.isArray(obj.questions) || obj.questions.length === 0) {
       throw new Error('Share package contains no questions.');
@@ -115,7 +138,7 @@ function validateSinglePackageObject(obj: Record<string, unknown>): ExamSharePac
     };
   }
 
-  // Case 2: Raw local-folder ExamHead JSON file (backward compatibility)
+  // Case 2: Raw local-folder Category (ExamHead) JSON file (backward compatibility)
   const rawName =
     typeof obj.name === 'string' && obj.name.trim()
       ? obj.name.trim()
@@ -185,8 +208,8 @@ function validateSinglePackageObject(obj: Record<string, unknown>): ExamSharePac
 
 /**
  * Parses and validates any imported JSON file:
- * - Single Exam Head / Paper Batch ('mcq-exam-bank-v1' or raw ExamHead JSON)
- * - Full Backup of all Exam Heads ('mcq-full-backup-v1')
+ * - Single Category / Paper Batch ('mcq-exam-bank-v1' or raw Category JSON)
+ * - Full Backup ('mcq-full-backup-v1' or 'mcq-full-backup-v2' with Syllabus + Planner)
  */
 export async function parseImportJsonFile(file: File): Promise<ParsedImportFile> {
   let rawText = '';
@@ -209,24 +232,33 @@ export async function parseImportJsonFile(file: File): Promise<ParsedImportFile>
 
   const obj = parsed as Record<string, unknown>;
 
-  if (obj.schema === 'mcq-full-backup-v1') {
-    if (!Array.isArray(obj.examHeads) || obj.examHeads.length === 0) {
-      throw new Error('Full backup file contains no Exam Heads.');
+  if (obj.schema === 'mcq-full-backup-v1' || obj.schema === 'mcq-full-backup-v2') {
+    const rawHeads = Array.isArray(obj.examHeads) ? obj.examHeads : [];
+    const studyPlanner =
+      obj.studyPlanner && typeof obj.studyPlanner === 'object'
+        ? (obj.studyPlanner as StudyPlannerSnapshot)
+        : undefined;
+
+    if (rawHeads.length === 0 && !studyPlanner) {
+      throw new Error('Full backup file contains no Categories or Syllabus data.');
     }
-    const validatedHeads: ExamSharePackage[] = obj.examHeads.map((entry, idx) => {
+
+    const validatedHeads: ExamSharePackage[] = rawHeads.map((entry, idx) => {
       if (!entry || typeof entry !== 'object') {
-        throw new Error(`Exam Head entry #${idx + 1} in backup is malformed.`);
+        throw new Error(`Category entry #${idx + 1} in backup is malformed.`);
       }
       return validateSinglePackageObject(entry as Record<string, unknown>);
     });
+
     const totalQuestions = validatedHeads.reduce((sum, h) => sum + h.questionCount, 0);
     const backupData: FullBackupPackage = {
-      schema: 'mcq-full-backup-v1',
+      schema: obj.schema === 'mcq-full-backup-v2' ? 'mcq-full-backup-v2' : 'mcq-full-backup-v1',
       exportedAt:
         typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
       examHeadCount: validatedHeads.length,
       totalQuestions,
       examHeads: validatedHeads,
+      studyPlanner,
     };
     return { kind: 'full-backup', backupData };
   }
@@ -236,21 +268,21 @@ export async function parseImportJsonFile(file: File): Promise<ParsedImportFile>
 }
 
 /**
- * Parses and strictly validates a single-Exam-Head imported JSON file.
+ * Parses and strictly validates a single-Category imported JSON file.
  * Kept for backward compatibility with single-package callers.
  */
 export async function parseAndValidateImportFile(file: File): Promise<ExamSharePackage> {
   const result = await parseImportJsonFile(file);
   if (result.kind === 'full-backup') {
     throw new Error(
-      'This is a Full Backup (.json) with multiple Exam Heads. Please import it from the Upload / Create -> Import / Export .json tab.'
+      'This is a Full Backup (.json) with multiple Categories. Please import it from the Upload / Create -> Import / Export .json tab.'
     );
   }
   return result.packageData;
 }
 
 /**
- * Matches an imported package against an existing local Exam Head (either user-selected targetExamHeadId
+ * Matches an imported package against an existing local Category (either user-selected targetExamHeadId
  * or auto-matched by ID/name) and runs duplicate detection.
  */
 export function analyzeImportAgainstExisting(
@@ -283,6 +315,10 @@ export function analyzeImportAgainstExisting(
     options: q.options,
     correctOption: q.correctOption,
     explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    topicId: q.topicId,
+    topicName: q.topic,
     imageDataUrl: q.imageDataUrl,
     table: q.table,
   }));
@@ -402,6 +438,10 @@ export async function commitImportedPackage(
     options: q.options,
     correctOption: q.correctOption,
     explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    topicId: q.topicId,
+    topicName: q.topic,
     imageDataUrl: q.imageDataUrl,
     table: q.table,
   }));
@@ -426,8 +466,8 @@ export async function commitImportedPackage(
 }
 
 /**
- * Non-destructively imports every Exam Head from a Full Backup (.json) file.
- * Matches existing Exam Heads by ID/name and merges net-new questions, or creates new Exam Heads.
+ * Non-destructively imports every Category (Exam Head) and any Syllabus/Planner snapshot
+ * from a Full Backup (.json) file (v1 or v2).
  */
 export async function commitFullBackupImport(
   backup: FullBackupPackage,
@@ -466,6 +506,12 @@ export async function commitFullBackupImport(
     } else {
       workingHeads.push(result.examHead);
     }
+  }
+
+  // Restore & merge Syllabus Questions, Topic Notes, Countdowns, and Planner Tasks from v2 backups
+  if (backup.studyPlanner) {
+    const merged = useStudyPlannerStore.getState().mergeSnapshot(backup.studyPlanner);
+    totalAddedQuestions += merged.questionsAdded;
   }
 
   return {
