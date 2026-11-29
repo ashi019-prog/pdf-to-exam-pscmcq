@@ -35,6 +35,7 @@ function shuffleQuestionOptions(
 
 function pooledToExamQuestion(
   q: PooledQuestion,
+  headId: string,
   headName: string,
   index: number,
   shouldShuffleOptions: boolean
@@ -49,6 +50,11 @@ function pooledToExamQuestion(
     options: optResult.options,
     correctOption: optResult.correctOption,
     explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    categoryId: headId,
+    topicId: q.topicId,
+    topicName: q.topicName,
     imageDataUrl: q.imageDataUrl,
     table: q.table,
     paperLabel: `PYQ • ${headName}`,
@@ -59,6 +65,7 @@ function pooledToExamQuestion(
 
 function topicQuestionToExamQuestion(
   q: TopicQuestion,
+  categoryId: string | undefined,
   index: number,
   shouldShuffleOptions: boolean
 ): ExamQuestion {
@@ -72,9 +79,14 @@ function topicQuestionToExamQuestion(
     options: optResult.options,
     correctOption: optResult.correctOption,
     explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    categoryId,
+    topicId: q.topicId,
+    topicName: q.topicName,
     imageDataUrl: q.imageDataUrl,
     table: q.table,
-    paperLabel: `Topic • ${q.topicName}`,
+    paperLabel: `Syllabus • ${q.topicName}`,
     sourceQuestionId: q.id,
     warnings: [],
   };
@@ -94,14 +106,16 @@ function dedupeExamQuestions(items: ExamQuestion[]): ExamQuestion[] {
 
 export interface MixedExamOptions {
   totalCount: number;
-  pyqSharePercent: number; // 0..100 (rest comes from Topic-Wise banks)
+  pyqSharePercent: number; // 0..100 (rest comes from Syllabus Topic banks)
   shuffleOptions?: boolean;
   prioritizeUnattempted?: boolean;
+  restrictToTopicIds?: string[]; // Optional syllabus-controlled filter
+  restrictToCategoryId?: string; // Optional category filter
 }
 
 /**
- * Generates a mixed Daily or Weekly Mock Exam combining Previous Year Questions (Exam Heads)
- * and Topic-Wise MCQ Bank questions, deduplicated and shuffled.
+ * Generates a mixed Daily or Weekly Mock Exam combining Previous Year Questions (Categories)
+ * and Syllabus Topic Bank questions, optionally scoped to specific syllabus topics or a Category.
  */
 export function buildMixedMockExam(
   examHeads: ExamHead[],
@@ -111,32 +125,46 @@ export function buildMixedMockExam(
   const shuffleOpts = options.shuffleOptions !== false;
   const wantTotal = Math.max(1, Math.round(options.totalCount));
   const clampedPyqPct = Math.max(0, Math.min(100, options.pyqSharePercent));
+  const topicFilterSet =
+    options.restrictToTopicIds && options.restrictToTopicIds.length > 0
+      ? new Set(options.restrictToTopicIds)
+      : null;
 
-  const allPyqs: Array<{ q: PooledQuestion; headName: string }> = [];
+  const allPyqs: Array<{ q: PooledQuestion; headId: string; headName: string }> = [];
   for (const head of examHeads) {
+    if (options.restrictToCategoryId && head.id !== options.restrictToCategoryId) continue;
     for (const q of head.questions) {
-      allPyqs.push({ q, headName: head.name });
+      if (topicFilterSet && (!q.topicId || !topicFilterSet.has(q.topicId))) continue;
+      allPyqs.push({ q, headId: head.id, headName: head.name });
     }
   }
 
-  const allTopics: TopicQuestion[] = [];
+  const allTopics: Array<{ q: TopicQuestion; categoryId?: string }> = [];
   for (const topic of topics) {
+    if (
+      options.restrictToCategoryId &&
+      topic.categoryId &&
+      topic.categoryId !== options.restrictToCategoryId
+    ) {
+      continue;
+    }
+    if (topicFilterSet && !topicFilterSet.has(topic.id)) continue;
     for (const q of topic.questions) {
-      allTopics.push(q);
+      allTopics.push({ q, categoryId: topic.categoryId });
     }
   }
 
-  const sortPyqs = (list: Array<{ q: PooledQuestion; headName: string }>) => {
+  const sortPyqs = (list: Array<{ q: PooledQuestion; headId: string; headName: string }>) => {
     if (!options.prioritizeUnattempted) return shuffleArray(list);
     const unattempted = shuffleArray(list.filter((x) => !x.q.stats || x.q.stats.timesAttempted === 0));
     const attempted = shuffleArray(list.filter((x) => x.q.stats && x.q.stats.timesAttempted > 0));
     return [...unattempted, ...attempted];
   };
 
-  const sortTopics = (list: TopicQuestion[]) => {
+  const sortTopics = (list: Array<{ q: TopicQuestion; categoryId?: string }>) => {
     if (!options.prioritizeUnattempted) return shuffleArray(list);
-    const unattempted = shuffleArray(list.filter((q) => !q.stats || q.stats.timesAttempted === 0));
-    const attempted = shuffleArray(list.filter((q) => q.stats && q.stats.timesAttempted > 0));
+    const unattempted = shuffleArray(list.filter((x) => !x.q.stats || x.q.stats.timesAttempted === 0));
+    const attempted = shuffleArray(list.filter((x) => x.q.stats && x.q.stats.timesAttempted > 0));
     return [...unattempted, ...attempted];
   };
 
@@ -160,10 +188,10 @@ export function buildMixedMockExam(
 
   const chosenPyqs = orderedPyqs
     .slice(0, targetPyq)
-    .map((x, idx) => pooledToExamQuestion(x.q, x.headName, idx, shuffleOpts));
+    .map((x, idx) => pooledToExamQuestion(x.q, x.headId, x.headName, idx, shuffleOpts));
   const chosenTopics = orderedTopics
     .slice(0, targetTopic)
-    .map((q, idx) => topicQuestionToExamQuestion(q, idx, shuffleOpts));
+    .map((x, idx) => topicQuestionToExamQuestion(x.q, x.categoryId, idx, shuffleOpts));
 
   const combined = dedupeExamQuestions(shuffleArray([...chosenPyqs, ...chosenTopics]));
   return {
@@ -175,15 +203,18 @@ export function buildMixedMockExam(
 
 /**
  * Generates a Weekly Revision Exam prioritizing Previously Wrong & Skipped questions
- * across BOTH PYQ Exam Heads and Topic-Wise Banks (falling back to least-practiced questions).
+ * across BOTH PYQ Categories and Syllabus Topic Banks (optionally scoped to topic IDs).
  */
 export function buildWeeklyRevisionExam(
   examHeads: ExamHead[],
   topics: TopicBank[],
   totalCount: number,
-  shuffleOptions = true
+  shuffleOptions = true,
+  restrictToTopicIds?: string[]
 ): { questions: ExamQuestion[]; weakCount: number } {
   const wantTotal = Math.max(1, Math.round(totalCount));
+  const topicFilterSet =
+    restrictToTopicIds && restrictToTopicIds.length > 0 ? new Set(restrictToTopicIds) : null;
 
   const wrongOrSkipped: ExamQuestion[] = [];
   const otherAttempted: ExamQuestion[] = [];
@@ -191,7 +222,8 @@ export function buildWeeklyRevisionExam(
 
   for (const head of examHeads) {
     for (const q of head.questions) {
-      const converted = pooledToExamQuestion(q, head.name, 0, shuffleOptions);
+      if (topicFilterSet && (!q.topicId || !topicFilterSet.has(q.topicId))) continue;
+      const converted = pooledToExamQuestion(q, head.id, head.name, 0, shuffleOptions);
       if (q.stats && (q.stats.lastResult === 'wrong' || q.stats.lastResult === 'skipped')) {
         wrongOrSkipped.push(converted);
       } else if (q.stats && q.stats.timesAttempted > 0) {
@@ -203,8 +235,9 @@ export function buildWeeklyRevisionExam(
   }
 
   for (const topic of topics) {
+    if (topicFilterSet && !topicFilterSet.has(topic.id)) continue;
     for (const q of topic.questions) {
-      const converted = topicQuestionToExamQuestion(q, 0, shuffleOptions);
+      const converted = topicQuestionToExamQuestion(q, topic.categoryId, 0, shuffleOptions);
       if (q.stats && (q.stats.lastResult === 'wrong' || q.stats.lastResult === 'skipped')) {
         wrongOrSkipped.push(converted);
       } else if (q.stats && q.stats.timesAttempted > 0) {
@@ -232,25 +265,40 @@ export function buildWeeklyRevisionExam(
 export type TopicFilterMode = 'all' | 'unattempted' | 'previously-wrong';
 
 /**
- * Generates a Topic-Wise Practice Exam from one or multiple selected Topic Banks.
+ * Generates a Syllabus Topic Practice Exam combining Syllabus Bank questions
+ * and any linked PYQ questions for the selected Topic(s).
  */
 export function buildTopicWiseExam(
   selectedTopics: TopicBank[],
   count: number,
   filterMode: TopicFilterMode = 'all',
-  shuffleOptions = true
+  shuffleOptions = true,
+  examHeads: ExamHead[] = []
 ): ExamQuestion[] {
-  const pool: TopicQuestion[] = [];
+  const topicIds = new Set(selectedTopics.map((t) => t.id));
+  const pool: ExamQuestion[] = [];
+
   for (const t of selectedTopics) {
     for (const q of t.questions) {
       if (filterMode === 'unattempted' && q.stats && q.stats.timesAttempted > 0) continue;
       if (filterMode === 'previously-wrong' && (!q.stats || q.stats.lastResult !== 'wrong')) {
         continue;
       }
-      pool.push(q);
+      pool.push(topicQuestionToExamQuestion(q, t.categoryId, 0, shuffleOptions));
     }
   }
 
-  const shuffled = shuffleArray(pool).slice(0, Math.max(1, count));
-  return shuffled.map((q, idx) => topicQuestionToExamQuestion(q, idx, shuffleOptions));
+  for (const head of examHeads) {
+    for (const q of head.questions) {
+      if (!q.topicId || !topicIds.has(q.topicId)) continue;
+      if (filterMode === 'unattempted' && q.stats && q.stats.timesAttempted > 0) continue;
+      if (filterMode === 'previously-wrong' && (!q.stats || q.stats.lastResult !== 'wrong')) {
+        continue;
+      }
+      pool.push(pooledToExamQuestion(q, head.id, head.name, 0, shuffleOptions));
+    }
+  }
+
+  const deduped = dedupeExamQuestions(shuffleArray(pool)).slice(0, Math.max(1, count));
+  return deduped.map((q, idx) => ({ ...q, number: idx + 1 }));
 }
