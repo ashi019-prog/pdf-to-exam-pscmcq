@@ -11,7 +11,7 @@ export interface QuestionAttemptStats {
 
 export interface PooledQuestion {
   id: string;
-  poolNumber: number; // Sequential 1..N across the entire Exam Head
+  poolNumber: number; // Sequential 1..N across the entire Category (Exam Head)
   paperId: string;
   paperLabel: string;
   text: string;
@@ -19,6 +19,10 @@ export interface PooledQuestion {
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
+  topicId?: string;
+  topicName?: string;
   imageDataUrl?: string;
   table?: QuestionTableData;
   addedAt: string;
@@ -35,14 +39,19 @@ export interface ImportedPaperMeta {
   addedCount: number;
 }
 
+/**
+ * Represents a PYQ Category (internally stored as ExamHead for full backward compatibility).
+ */
 export interface ExamHead {
   id: string; // Slugified unique ID, e.g., "village-assistant"
-  name: string; // Display Exam Name, e.g., "Village Assistant"
+  name: string; // Display Category Name, e.g., "Village Assistant"
   createdAt: string;
   updatedAt: string;
   importedPapers: ImportedPaperMeta[];
   questions: PooledQuestion[];
 }
+
+export type Category = ExamHead;
 
 export interface DuplicateMatch {
   incomingTempId: string;
@@ -63,6 +72,10 @@ export interface IncomingVerifiedQuestion {
   options: Record<OptionKey, string>;
   correctOption: OptionKey | null;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
+  topicId?: string;
+  topicName?: string;
   imageDataUrl?: string;
   table?: QuestionTableData;
 }
@@ -89,6 +102,10 @@ export interface SessionQuestion {
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
+  topicId?: string;
+  topicName?: string;
   imageDataUrl?: string;
   table?: QuestionTableData;
 }
