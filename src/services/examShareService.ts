@@ -4,6 +4,7 @@ import {
   FullBackupPackage,
   ShareableQuestion,
 } from '../types/sharePackage';
+import { useStudyPlannerStore } from '../store/useStudyPlannerStore';
 
 export type ShareChannel = 'whatsapp' | 'telegram' | 'email';
 
@@ -51,6 +52,10 @@ export function buildSharePackage(
     },
     correctOption: q.correctOption,
     explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    topic: q.topicName,
+    topicId: q.topicId,
     imageDataUrl: q.imageDataUrl,
     table: q.table,
     addedAt: q.addedAt,
@@ -69,25 +74,38 @@ export function buildSharePackage(
 }
 
 /**
- * Builds a single JSON backup package containing ALL non-empty Exam Heads and their questions/answers.
+ * Builds a single Full Backup v2 JSON package containing ALL non-empty Categories (Exam Heads)
+ * plus the complete Syllabus Questions, Topic Study Notes, Countdowns, and Study Planner tasks.
  */
 export function buildFullBackupPackage(examHeads: ExamHead[]): FullBackupPackage {
   const nonEmptyHeads = examHeads.filter((h) => h.questions.length > 0);
-  if (nonEmptyHeads.length === 0) {
-    throw new Error('There are no Exam Heads with questions to export.');
+  const plannerState = useStudyPlannerStore.getState();
+  const hasPlannerData =
+    plannerState.topics.length > 0 ||
+    plannerState.countdowns.length > 0 ||
+    plannerState.plannerTasks.length > 0;
+
+  if (nonEmptyHeads.length === 0 && !hasPlannerData) {
+    throw new Error('There are no Categories or Syllabus data to export.');
   }
 
   const packages: ExamSharePackage[] = nonEmptyHeads.map((head) =>
     buildSharePackage(head, { mode: 'full' })
   );
-  const totalQuestions = packages.reduce((sum, p) => sum + p.questionCount, 0);
+  const pyqCount = packages.reduce((sum, p) => sum + p.questionCount, 0);
+  const syllabusQCount = plannerState.topics.reduce((sum, t) => sum + t.questions.length, 0);
 
   return {
-    schema: 'mcq-full-backup-v1',
+    schema: 'mcq-full-backup-v2',
     exportedAt: new Date().toISOString(),
     examHeadCount: packages.length,
-    totalQuestions,
+    totalQuestions: pyqCount + syllabusQCount,
     examHeads: packages,
+    studyPlanner: {
+      topics: plannerState.topics,
+      countdowns: plannerState.countdowns,
+      plannerTasks: plannerState.plannerTasks,
+    },
   };
 }
 
@@ -99,7 +117,7 @@ export function generateShareFilename(pkg: ExamSharePackage): string {
     pkg.examHeadName
       .trim()
       .replace(/[^a-zA-Z0-9\u0D00-\u0D7F]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'Exam_Bank';
+      .replace(/^_+|_+$/g, '') || 'Category_Bank';
   const tag = pkg.exportType === 'update' ? 'Update' : 'Full';
   const datePart = (pkg.exportedAt || new Date().toISOString()).slice(0, 10);
   return `${safeName}_${tag}_${pkg.questionCount}Q_${datePart}.json`;
@@ -107,7 +125,7 @@ export function generateShareFilename(pkg: ExamSharePackage): string {
 
 export function generateFullBackupFilename(backup: FullBackupPackage): string {
   const datePart = (backup.exportedAt || new Date().toISOString()).slice(0, 10);
-  return `All_Exam_Heads_Backup_${backup.examHeadCount}Heads_${backup.totalQuestions}Q_${datePart}.json`;
+  return `PSC_Full_Backup_${backup.examHeadCount}Categories_${backup.totalQuestions}Q_${datePart}.json`;
 }
 
 export function createJsonFile(pkg: ExamSharePackage): File {
@@ -241,7 +259,7 @@ export function buildChannelShareUrl(
       return `https://t.me/share/url?url=${encodedUrl}&text=${encodedMsg}`;
     case 'email': {
       const subject = encodeURIComponent(
-        `${pkg.examHeadName} — ${pkg.exportType === 'update' ? 'Update Pack' : 'Exam Bank'} (${pkg.questionCount} Questions)`
+        `${pkg.examHeadName} — ${pkg.exportType === 'update' ? 'Update Pack' : 'Category Bank'} (${pkg.questionCount} Questions)`
       );
       return `mailto:?subject=${subject}&body=${encodedMsg}`;
     }
