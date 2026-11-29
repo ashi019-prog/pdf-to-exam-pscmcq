@@ -10,6 +10,8 @@ export interface TopicQuestion {
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
   explanation?: string;
+  background?: string;
+  conceptTags?: string[];
   imageDataUrl?: string;
   table?: QuestionTableData;
   addedAt: string;
@@ -19,8 +21,12 @@ export interface TopicQuestion {
 export interface TopicBank {
   id: string;
   name: string;
-  category: string; // e.g., "History", "Polity", "Maths", "Malayalam", "English", "Science", "Current Affairs"
-  targetQuestions: number; // Optional study target for completeness %
+  category: string; // Subject / Unit name (e.g., "Kerala History & Renaissance", "Indian Polity")
+  categoryId?: string; // Optional link to a PYQ Category (ExamHead.id)
+  studyNotes?: string; // Rich background / syllabus notes displayed in the 'i' info popup
+  keyFacts?: string[]; // Concise bullet facts for quick revision inside the 'i' popup
+  keywords?: string[]; // Keywords used by Smart Auto-Linker to link PYQs to this topic
+  targetQuestions: number; // Study target for completeness %
   createdAt: string;
   updatedAt: string;
   questions: TopicQuestion[];
@@ -30,6 +36,7 @@ export interface ExamCountdown {
   id: string;
   examName: string;
   examDate: string; // YYYY-MM-DD
+  categoryId?: string; // Optional link to a PYQ Category (ExamHead.id)
   targetScore?: number;
   notes?: string;
   createdAt: string;
@@ -47,6 +54,13 @@ export interface PlannerTask {
   dateKey?: string; // YYYY-MM-DD for daily
   weekday?: WeekdayKey; // Mon..Sun for weekly
   monthKey?: string; // YYYY-MM for monthly
-  topicId?: string;
+  topicId?: string; // Primary linked syllabus topic
+  topicIds?: string[]; // Optional multiple linked syllabus topics
   createdAt: string;
+}
+
+export interface StudyPlannerSnapshot {
+  topics: TopicBank[];
+  countdowns: ExamCountdown[];
+  plannerTasks: PlannerTask[];
 }
