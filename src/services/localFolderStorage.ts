@@ -61,6 +61,7 @@ export interface StorageStatusSnapshot {
   supported: boolean;
 }
 
+// Self-contained File System Access API types so strict TS builds cleanly without extra @types packages
 interface WritableStreamLike {
   write: (data: string) => Promise<void>;
   close: () => Promise<void>;
@@ -518,7 +519,7 @@ class LocalStorageEngine {
               results.push(parsed);
             }
           } catch {
-            // Skip malformed JSON files
+            // Skip malformed JSON files without breaking the library
           }
         }
       }
@@ -745,6 +746,29 @@ class LocalStorageEngine {
     }
 
     this.notify();
+  }
+
+  private async writeAttemptResults(records: PracticeAttemptRecord[]): Promise<void> {
+    if (getCapacitorFs() !== null) {
+      await this.capWriteJson(`${CAP_ATTEMPTS_DIR}/results.json`, records);
+      await idbSet(STORE_ATTEMPTS, RESULTS_KEY, records).catch(() => {});
+    } else if (this.status === 'connected' && this.rootHandle) {
+      const { attemptHistoryDir } = await this.ensureSubfolders(this.rootHandle);
+      await this.writeJsonFile(attemptHistoryDir, 'results.json', records);
+    } else {
+      await idbSet(STORE_ATTEMPTS, RESULTS_KEY, records);
+    }
+    this.notify();
+  }
+
+  public async deleteAttemptResult(attemptId: string): Promise<void> {
+    const current = await this.listAttemptResults();
+    const filtered = current.filter((item) => item.id !== attemptId);
+    await this.writeAttemptResults(filtered);
+  }
+
+  public async clearAttemptResults(): Promise<void> {
+    await this.writeAttemptResults([]);
   }
 
   public async exportFullBackup(): Promise<FullBackupBundle> {
