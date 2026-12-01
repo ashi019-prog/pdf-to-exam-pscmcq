@@ -685,6 +685,8 @@ export const LatestResultsTab: React.FC<LatestResultsTabProps> = ({
                                 explanation: item.explanation,
                                 background: item.background,
                                 conceptTags: item.conceptTags,
+                                selectedOption: item.confirmedOption ?? item.selectedOption,
+                                outcome: item.outcome,
                                 topicId: item.topicId,
                                 topicName: item.topicName,
                                 sourceLabel: item.paperLabel,
