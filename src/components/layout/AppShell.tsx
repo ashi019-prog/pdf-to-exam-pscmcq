@@ -43,7 +43,7 @@ const TAB_TITLES: Record<NavTabId, string> = {
   home: 'Home — Exam Analytics',
   create: 'Upload & Exam Creation',
   'mock-tests': 'PYQ — Categories',
-  topics: 'Syllabus Questions',
+  topics: 'Syllabus QB',
   planner: 'Study Planner & Exam Countdowns',
   results: 'Latest Exam Results',
 };
@@ -52,7 +52,7 @@ function parseHashToTab(hash: string): NavTabId {
   const cleaned = hash.replace(/^#/, '').trim().toLowerCase();
   if (cleaned === 'create') return 'create';
   if (cleaned === 'mock-tests' || cleaned === 'pyq') return 'mock-tests';
-  if (cleaned === 'topics' || cleaned === 'syllabus') return 'topics';
+  if (cleaned === 'topics' || cleaned === 'syllabus' || cleaned === 'syllabus-qb') return 'topics';
   if (cleaned === 'planner') return 'planner';
   if (cleaned === 'results') return 'results';
   return 'home';
@@ -260,8 +260,8 @@ export const AppShell: React.FC = () => {
     },
     {
       id: 'topics',
-      label: 'Syllabus Questions',
-      shortLabel: 'Syllabus',
+      label: 'Syllabus QB',
+      shortLabel: 'Syllabus QB',
       icon: <BookMarked className="h-4 w-4" />,
       badge: topicCount > 0 ? topicCount : undefined,
     },
