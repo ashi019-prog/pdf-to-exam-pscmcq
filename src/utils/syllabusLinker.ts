@@ -28,12 +28,33 @@ export interface RelatedQuestionSummary {
   topicName?: string;
 }
 
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'which', 'what', 'when', 'where',
+  'who', 'whom', 'whose', 'into', 'over', 'under', 'about', 'after', 'before', 'between',
+  'during', 'first', 'second', 'third', 'following', 'correct', 'incorrect', 'statement',
+  'statements', 'option', 'options', 'answer', 'question', 'kerala', 'india', 'indian',
+  'state', 'year', 'known', 'called', 'among', 'below', 'above', 'given', 'based', 'under',
+]);
+
 function normalizeForMatch(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function extractDistinctTokens(text: string): string[] {
+  const norm = normalizeForMatch(text);
+  if (!norm) return [];
+  const words = norm.split(' ');
+  const out = new Set<string>();
+  for (const w of words) {
+    if (w.length >= 4 && !STOP_WORDS.has(w)) {
+      out.add(w);
+    }
+  }
+  return Array.from(out);
 }
 
 /**
@@ -103,9 +124,11 @@ export function computeTopicCombinedStats(
 }
 
 /**
- * Offline Smart Auto-Linker:
- * Scans untagged PYQ questions in each Category and matches them against Syllabus Topics
- * using topic names and custom keywords[] (supports English & Malayalam).
+ * Offline 4-Signal Weighted Smart Auto-Linker (with Study Notes TF-IDF rare-word overlap):
+ * 1. Exact Topic Name match (+5 pts)
+ * 2. Custom Topic Keywords / Aliases (+3 pts each)
+ * 3. Rare-word overlap with Topic Study Notes & Key Facts (+1..+2 pts each)
+ * 4. Category alignment tie-breaker (+1 pt)
  */
 export function autoMatchPyqsToTopics(
   examHeads: ExamHead[],
@@ -114,20 +137,37 @@ export function autoMatchPyqsToTopics(
 ): AutoLinkSuggestion[] {
   if (topics.length === 0) return [];
 
-  // Pre-compile normalized phrases per topic
-  const topicMatchers = topics.map((t) => {
-    const rawPhrases: string[] = [t.name];
-    if (t.keywords && t.keywords.length > 0) {
-      rawPhrases.push(...t.keywords);
+  // Build document-frequency map of tokens across all topics' Study Notes & Key Facts
+  const docFreq = new Map<string, number>();
+  const topicNoteTokens = new Map<string, string[]>();
+
+  for (const t of topics) {
+    const noteText = `${t.studyNotes ?? ''} ${(t.keyFacts ?? []).join(' ')}`;
+    const tokens = extractDistinctTokens(noteText);
+    topicNoteTokens.set(t.id, tokens);
+    for (const tok of tokens) {
+      docFreq.set(tok, (docFreq.get(tok) ?? 0) + 1);
     }
-    const phrases = Array.from(
+  }
+
+  const totalTopics = Math.max(1, topics.length);
+
+  const topicMatchers = topics.map((t) => {
+    const exactName = normalizeForMatch(t.name);
+    const keywords = Array.from(
       new Set(
-        rawPhrases
+        (t.keywords ?? [])
           .map((p) => normalizeForMatch(p))
-          .filter((p) => p.length >= 3)
+          .filter((p) => p.length >= 3 && p !== exactName)
       )
     );
-    return { topic: t, phrases };
+    // Keep only rare/distinctive note tokens (appear in <= 35% of topics or <= 2 topics)
+    const rawNoteTokens = topicNoteTokens.get(t.id) ?? [];
+    const rareNoteTokens = rawNoteTokens.filter((tok) => {
+      const df = docFreq.get(tok) ?? 1;
+      return df <= 2 || df / totalTopics <= 0.35;
+    });
+    return { topic: t, exactName, keywords, rareNoteTokens };
   });
 
   const results: AutoLinkSuggestion[] = [];
@@ -135,7 +175,6 @@ export function autoMatchPyqsToTopics(
   for (const head of examHeads) {
     if (onlyCategoryId && head.id !== onlyCategoryId) continue;
 
-    // Prefer topics belonging to this Category or global topics (no categoryId)
     const eligible = topicMatchers.filter(
       (m) => !m.topic.categoryId || m.topic.categoryId === head.id
     );
@@ -144,35 +183,52 @@ export function autoMatchPyqsToTopics(
     const links: Array<{ questionId: string; topicId: string; topicName: string }> = [];
 
     for (const q of head.questions) {
-      if (q.topicId) continue; // Keep existing manual/imported link
+      if (q.topicId) continue;
 
       const haystack = normalizeForMatch(
         `${q.text} ${q.options.A} ${q.options.B} ${q.options.C} ${q.options.D} ${q.explanation ?? ''} ${q.background ?? ''} ${(q.conceptTags ?? []).join(' ')}`
       );
       if (!haystack) continue;
+      const qTokens = new Set(extractDistinctTokens(haystack));
 
       let bestTopic: TopicBank | null = null;
       let bestScore = 0;
+      let secondScore = 0;
 
       for (const matcher of eligible) {
         let score = 0;
-        for (const phrase of matcher.phrases) {
-          if (haystack.includes(phrase)) {
-            // Longer multi-word phrases get higher weight
-            score += phrase.length >= 10 ? 3 : 2;
+
+        if (matcher.exactName.length >= 3 && haystack.includes(matcher.exactName)) {
+          score += 5;
+        }
+        for (const kw of matcher.keywords) {
+          if (haystack.includes(kw)) {
+            score += kw.length >= 8 ? 3.5 : 3;
           }
         }
-        // Bonus if topic explicitly belongs to this Category
+        let noteHits = 0;
+        for (const tok of matcher.rareNoteTokens) {
+          if (qTokens.has(tok)) {
+            noteHits += 1;
+            score += (docFreq.get(tok) ?? 1) === 1 ? 1.5 : 1;
+            if (noteHits >= 5) break;
+          }
+        }
         if (score > 0 && matcher.topic.categoryId === head.id) {
           score += 1;
         }
+
         if (score > bestScore) {
+          secondScore = bestScore;
           bestScore = score;
           bestTopic = matcher.topic;
+        } else if (score > secondScore) {
+          secondScore = score;
         }
       }
 
-      if (bestTopic && bestScore >= 2) {
+      // Confidence guardrail: minimum 3 points and clear lead over runner-up
+      if (bestTopic && bestScore >= 3 && bestScore - secondScore >= 1) {
         links.push({
           questionId: q.id,
           topicId: bestTopic.id,
