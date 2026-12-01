@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { OptionKey } from '../types/exam';
 import {
   ExamCountdown,
+  NoteBlock,
   PlannerScope,
   PlannerTask,
   StudyPlannerSnapshot,
@@ -26,6 +27,8 @@ export interface NewTopicQuestionInput {
   conceptTags?: string[];
 }
 
+export type NewNoteBlockInput = Omit<NoteBlock, 'id' | 'createdAt'>;
+
 interface StudyPlannerState {
   subjects: SyllabusSubject[];
   topics: TopicBank[];
@@ -35,7 +38,8 @@ interface StudyPlannerState {
   // Custom Subject actions
   createSubject: (name: string, categoryId?: string) => SyllabusSubject;
   renameSubject: (subjectId: string, newName: string) => void;
-  deleteSubject: (subjectId: string) => void;
+  deleteSubject: (subjectId: string, deleteChildTopics?: boolean) => void;
+  deleteCategorySyllabusData: (categoryId: string) => void;
 
   // Topic Bank (Syllabus) actions
   createTopic: (
@@ -47,6 +51,7 @@ interface StudyPlannerState {
       studyNotes?: string;
       keyFacts?: string[];
       keywords?: string[];
+      noteBlocks?: NoteBlock[];
     }
   ) => TopicBank;
   renameTopic: (topicId: string, name: string, category?: string, targetQuestions?: number) => void;
@@ -55,10 +60,20 @@ interface StudyPlannerState {
     patch: Partial<
       Pick<
         TopicBank,
-        'name' | 'category' | 'categoryId' | 'studyNotes' | 'keyFacts' | 'keywords' | 'targetQuestions'
+        | 'name'
+        | 'category'
+        | 'categoryId'
+        | 'studyNotes'
+        | 'keyFacts'
+        | 'keywords'
+        | 'noteBlocks'
+        | 'targetQuestions'
       >
     >
   ) => void;
+  addNoteBlocksToTopic: (topicId: string, blocks: NewNoteBlockInput[]) => NoteBlock[];
+  deleteNoteBlockFromTopic: (topicId: string, blockId: string) => void;
+  clearTopicNotes: (topicId: string) => void;
   deleteTopic: (topicId: string) => void;
   appendQuestionsToTopic: (
     topicId: string,
@@ -161,9 +176,27 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         }));
       },
 
-      deleteSubject: (subjectId) =>
+      deleteSubject: (subjectId, deleteChildTopics = false) =>
+        set((state) => {
+          const target = state.subjects.find((s) => s.id === subjectId);
+          return {
+            subjects: state.subjects.filter((s) => s.id !== subjectId),
+            topics:
+              deleteChildTopics && target
+                ? state.topics.filter((t) => {
+                    const sameName =
+                      t.category.trim().toLowerCase() === target.name.trim().toLowerCase();
+                    const sameCat = !target.categoryId || t.categoryId === target.categoryId;
+                    return !(sameName && sameCat);
+                  })
+                : state.topics,
+          };
+        }),
+
+      deleteCategorySyllabusData: (categoryId) =>
         set((state) => ({
-          subjects: state.subjects.filter((s) => s.id !== subjectId),
+          subjects: state.subjects.filter((s) => s.categoryId !== categoryId),
+          topics: state.topics.filter((t) => t.categoryId !== categoryId),
         })),
 
       createTopic: (name, category, targetQuestions = 50, options) => {
@@ -171,7 +204,6 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         const subjName = category.trim() || 'General';
         const catId = options && options.categoryId ? options.categoryId : undefined;
 
-        // Ensure subject exists in custom subjects list
         const existingSubj = get().subjects.find(
           (s) =>
             s.name.trim().toLowerCase() === subjName.toLowerCase() &&
@@ -186,6 +218,10 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
           studyNotes: options && options.studyNotes ? options.studyNotes.trim() : undefined,
           keyFacts: options && options.keyFacts ? options.keyFacts : undefined,
           keywords: options && options.keywords ? options.keywords : undefined,
+          noteBlocks:
+            options && options.noteBlocks && options.noteBlocks.length > 0
+              ? options.noteBlocks
+              : undefined,
           targetQuestions: Math.max(10, Math.round(targetQuestions || 50)),
           createdAt: now,
           updatedAt: now,
@@ -244,6 +280,57 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
                   : t.questions,
             };
           }),
+        })),
+
+      addNoteBlocksToTopic: (topicId, blocks) => {
+        if (blocks.length === 0) return [];
+        const now = new Date().toISOString();
+        const createdBlocks: NoteBlock[] = blocks.map((b) => ({
+          ...b,
+          id: makeId('nb'),
+          createdAt: now,
+        }));
+
+        set((state) => ({
+          topics: state.topics.map((t) =>
+            t.id === topicId
+              ? {
+                  ...t,
+                  noteBlocks: [...(t.noteBlocks ?? []), ...createdBlocks],
+                  updatedAt: now,
+                }
+              : t
+          ),
+        }));
+        return createdBlocks;
+      },
+
+      deleteNoteBlockFromTopic: (topicId, blockId) =>
+        set((state) => ({
+          topics: state.topics.map((t) => {
+            if (t.id !== topicId) return t;
+            const remaining = (t.noteBlocks ?? []).filter((b) => b.id !== blockId);
+            return {
+              ...t,
+              noteBlocks: remaining.length > 0 ? remaining : undefined,
+              updatedAt: new Date().toISOString(),
+            };
+          }),
+        })),
+
+      clearTopicNotes: (topicId) =>
+        set((state) => ({
+          topics: state.topics.map((t) =>
+            t.id === topicId
+              ? {
+                  ...t,
+                  studyNotes: undefined,
+                  keyFacts: undefined,
+                  noteBlocks: undefined,
+                  updatedAt: new Date().toISOString(),
+                }
+              : t
+          ),
         })),
 
       deleteTopic: (topicId) =>
@@ -461,8 +548,12 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
           if (!exists) nextSubjects.push(incSubj);
         }
 
-        // 1. Merge Topics & Questions without duplicating existing questions
-        const nextTopics = current.topics.map((t) => ({ ...t, questions: [...t.questions] }));
+        // 1. Merge Topics, Notes, NoteBlocks & Questions without duplicating existing questions
+        const nextTopics = current.topics.map((t) => ({
+          ...t,
+          questions: [...t.questions],
+          noteBlocks: t.noteBlocks ? [...t.noteBlocks] : undefined,
+        }));
         for (const inc of snapshot.topics || []) {
           const existing = nextTopics.find(
             (t) =>
@@ -493,6 +584,17 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
             }
             if ((!existing.keyFacts || existing.keyFacts.length === 0) && inc.keyFacts) {
               existing.keyFacts = inc.keyFacts;
+            }
+            if (inc.noteBlocks && inc.noteBlocks.length > 0) {
+              const existingBlockIds = new Set((existing.noteBlocks ?? []).map((b) => b.id));
+              const mergedBlocks = [...(existing.noteBlocks ?? [])];
+              for (const nb of inc.noteBlocks) {
+                if (!existingBlockIds.has(nb.id)) {
+                  mergedBlocks.push(nb);
+                  existingBlockIds.add(nb.id);
+                }
+              }
+              existing.noteBlocks = mergedBlocks;
             }
           }
         }
