@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -11,7 +12,7 @@ import {
   Tag,
   X,
 } from 'lucide-react';
-import { ExamQuestion, OPTION_KEYS, OptionKey } from '../../types/exam';
+import { ExamQuestion, OPTION_KEYS, OptionKey, ReviewOutcome } from '../../types/exam';
 import { ExamHead } from '../../types/examHead';
 import { useStudyPlannerStore } from '../../store/useStudyPlannerStore';
 import { findRelatedQuestions, relatedToExamQuestions } from '../../utils/syllabusLinker';
@@ -21,6 +22,8 @@ export interface QuestionInfoTarget {
   text: string;
   options: Record<OptionKey, string>;
   correctOption: OptionKey | null;
+  selectedOption?: OptionKey | null;
+  outcome?: ReviewOutcome;
   explanation?: string;
   background?: string;
   conceptTags?: string[];
@@ -58,6 +61,25 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
     return null;
   }, [question, topics]);
 
+  const linkedCategoryName = useMemo(() => {
+    if (!linkedTopic || !linkedTopic.categoryId) return null;
+    const found = examHeads.find((h) => h.id === linkedTopic.categoryId);
+    return found ? found.name : null;
+  }, [linkedTopic, examHeads]);
+
+  const autoNotes = useMemo(() => {
+    if (!linkedTopic || (linkedTopic.studyNotes && linkedTopic.studyNotes.trim())) return [];
+    const list: string[] = [];
+    for (const q of linkedTopic.questions) {
+      const txt = (q.explanation || q.background || '').trim();
+      if (txt && !list.includes(txt)) {
+        list.push(txt);
+        if (list.length >= 4) break;
+      }
+    }
+    return list;
+  }, [linkedTopic]);
+
   const relatedQuestions = useMemo(() => {
     if (!question) return [];
     return findRelatedQuestions(
@@ -80,11 +102,23 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
       ? `${question.correctOption}) ${question.options[question.correctOption]}`
       : question.correctOption ?? 'Not specified';
 
+  const pickedText =
+    question.selectedOption && question.options[question.selectedOption]
+      ? `${question.selectedOption}) ${question.options[question.selectedOption]}`
+      : question.selectedOption ?? null;
+
   const hasTopicNotes = Boolean(
     (question.background && question.background.trim()) ||
       (linkedTopic && linkedTopic.studyNotes && linkedTopic.studyNotes.trim()) ||
-      (linkedTopic && linkedTopic.keyFacts && linkedTopic.keyFacts.length > 0)
+      (linkedTopic && linkedTopic.keyFacts && linkedTopic.keyFacts.length > 0) ||
+      autoNotes.length > 0
   );
+
+  const breadcrumbParts = [
+    linkedCategoryName,
+    linkedTopic ? linkedTopic.category : null,
+    linkedTopic ? linkedTopic.name : question.topicName ?? null,
+  ].filter((x): x is string => Boolean(x));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-sm sm:p-5">
@@ -95,12 +129,12 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
                 <Info className="h-3 w-3" />
-                Question Details &amp; Syllabus Context
+                Answer Key &amp; Syllabus Hint
               </span>
-              {(linkedTopic || question.topicName) && (
+              {breadcrumbParts.length > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
                   <BookOpen className="h-3 w-3" />
-                  {linkedTopic ? linkedTopic.name : question.topicName}
+                  {breadcrumbParts.join(' → ')}
                 </span>
               )}
             </div>
@@ -119,7 +153,22 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {/* 1. Answer & Explanation */}
+          {/* 0. Wrong-Answer Comparison Banner (when opened from Results / Revision) */}
+          {question.outcome === 'wrong' && pickedText && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 space-y-1.5">
+              <div className="flex items-center gap-1.5 font-extrabold text-rose-900">
+                <AlertCircle className="h-4 w-4 text-rose-600" />
+                <span>Why Your Pick Was Incorrect</span>
+              </div>
+              <p className="text-[11px] text-rose-950">
+                You chose <strong>{pickedText}</strong>, whereas the official answer is{' '}
+                <strong className="text-emerald-800">{correctText}</strong>. Check the explanation
+                and linked Syllabus Notes below before your next revision.
+              </p>
+            </div>
+          )}
+
+          {/* 1. Correct Answer & Explanation */}
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-900">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -131,7 +180,8 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
               </p>
             ) : (
               <p className="mt-1.5 text-[11px] text-emerald-800/80">
-                No answer explanation saved for this question yet.
+                No direct question explanation saved yet — see the linked Syllabus Topic Notes
+                below for context.
               </p>
             )}
           </div>
@@ -142,7 +192,7 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
               <h4 className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
                 <FileText className="h-4 w-4 text-indigo-600" />
                 <span>
-                  Background &amp; Syllabus Notes
+                  Syllabus Context &amp; Study Notes
                   {linkedTopic ? ` — ${linkedTopic.name}` : ''}
                 </span>
               </h4>
@@ -155,8 +205,9 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
 
             {!hasTopicNotes ? (
               <p className="text-[11px] text-slate-500">
-                No syllabus background notes attached yet. You can add detailed notes and key facts
-                inside <strong>Syllabus Questions → Notes</strong>.
+                No syllabus background notes attached yet. Add notes in{' '}
+                <strong>Syllabus QB → Edit Notes &amp; Keywords</strong> to see instant study
+                hints here whenever you miss a question.
               </p>
             ) : (
               <>
@@ -182,6 +233,19 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
                   </div>
                 )}
 
+                {autoNotes.length > 0 && (
+                  <div className="rounded-lg border border-slate-200 bg-white p-3">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-indigo-700">
+                      Topic Highlights (From Linked Bank)
+                    </p>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-800">
+                      {autoNotes.map((note, idx) => (
+                        <li key={idx}>{note}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {linkedTopic && linkedTopic.keyFacts && linkedTopic.keyFacts.length > 0 && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
                     <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">
@@ -203,7 +267,7 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
                 {question.conceptTags.map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-full bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
+                    className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600"
                   >
                     #{tag}
                   </span>
@@ -242,7 +306,7 @@ export const QuestionInfoModal: React.FC<QuestionInfoModalProps> = ({
             {relatedQuestions.length === 0 ? (
               <p className="text-[11px] text-slate-500">
                 No other questions linked to this topic or concept tags yet. Run{' '}
-                <strong>Auto-Link PYQs</strong> in Syllabus Questions to connect related PYQs.
+                <strong>Auto-Link PYQs</strong> in Syllabus QB to connect related PYQs.
               </p>
             ) : (
               <div className="space-y-2">
