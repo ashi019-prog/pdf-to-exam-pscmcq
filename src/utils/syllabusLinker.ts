@@ -58,6 +58,28 @@ function extractDistinctTokens(text: string): string[] {
 }
 
 /**
+ * Collects all searchable text from a Topic's studyNotes, keyFacts, and rich noteBlocks
+ * (including extracted PDF/Word/Photo OCR text and table cells).
+ */
+function buildTopicNoteCorpus(topic: TopicBank): string {
+  const parts: string[] = [];
+  if (topic.studyNotes) parts.push(topic.studyNotes);
+  if (topic.keyFacts && topic.keyFacts.length > 0) parts.push(topic.keyFacts.join(' '));
+  for (const block of topic.noteBlocks ?? []) {
+    if (block.title) parts.push(block.title);
+    if (block.content) parts.push(block.content);
+    if (block.extractedText) parts.push(block.extractedText);
+    if (block.headers && block.headers.length > 0) parts.push(block.headers.join(' '));
+    if (block.rows && block.rows.length > 0) {
+      for (const row of block.rows) {
+        parts.push(row.join(' '));
+      }
+    }
+  }
+  return parts.join(' ');
+}
+
+/**
  * Returns all PYQ questions across all Categories linked to a given Syllabus Topic ID.
  */
 export function getLinkedPyqsForTopic(
@@ -124,10 +146,10 @@ export function computeTopicCombinedStats(
 }
 
 /**
- * Offline 4-Signal Weighted Smart Auto-Linker (with Study Notes TF-IDF rare-word overlap):
+ * Offline 4-Signal Weighted Smart Auto-Linker (with Rich Study Notes + PDF/Word/Photo/Table TF-IDF overlap):
  * 1. Exact Topic Name match (+5 pts)
- * 2. Custom Topic Keywords / Aliases (+3 pts each)
- * 3. Rare-word overlap with Topic Study Notes & Key Facts (+1..+2 pts each)
+ * 2. Custom Topic Keywords / Aliases (+3..+3.5 pts each)
+ * 3. Rare-word overlap with Topic Study Notes, Key Facts & Rich NoteBlocks (+1..+1.5 pts each)
  * 4. Category alignment tie-breaker (+1 pt)
  */
 export function autoMatchPyqsToTopics(
@@ -137,12 +159,12 @@ export function autoMatchPyqsToTopics(
 ): AutoLinkSuggestion[] {
   if (topics.length === 0) return [];
 
-  // Build document-frequency map of tokens across all topics' Study Notes & Key Facts
+  // Build document-frequency map of tokens across all topics' full Study Notes + Rich NoteBlocks
   const docFreq = new Map<string, number>();
   const topicNoteTokens = new Map<string, string[]>();
 
   for (const t of topics) {
-    const noteText = `${t.studyNotes ?? ''} ${(t.keyFacts ?? []).join(' ')}`;
+    const noteText = buildTopicNoteCorpus(t);
     const tokens = extractDistinctTokens(noteText);
     topicNoteTokens.set(t.id, tokens);
     for (const tok of tokens) {
