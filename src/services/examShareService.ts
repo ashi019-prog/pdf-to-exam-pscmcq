@@ -74,13 +74,14 @@ export function buildSharePackage(
 }
 
 /**
- * Builds a single Full Backup v2 JSON package containing ALL non-empty Categories (Exam Heads)
- * plus the complete Syllabus Questions, Topic Study Notes, Countdowns, and Study Planner tasks.
+ * Builds a single Full Backup v2 Master JSON package containing ALL non-empty Categories (Exam Heads)
+ * plus the complete Syllabus Subjects, Topics, Study Notes, Countdowns, and Study Planner tasks.
  */
 export function buildFullBackupPackage(examHeads: ExamHead[]): FullBackupPackage {
   const nonEmptyHeads = examHeads.filter((h) => h.questions.length > 0);
   const plannerState = useStudyPlannerStore.getState();
   const hasPlannerData =
+    plannerState.subjects.length > 0 ||
     plannerState.topics.length > 0 ||
     plannerState.countdowns.length > 0 ||
     plannerState.plannerTasks.length > 0;
@@ -102,6 +103,7 @@ export function buildFullBackupPackage(examHeads: ExamHead[]): FullBackupPackage
     totalQuestions: pyqCount + syllabusQCount,
     examHeads: packages,
     studyPlanner: {
+      subjects: plannerState.subjects,
       topics: plannerState.topics,
       countdowns: plannerState.countdowns,
       plannerTasks: plannerState.plannerTasks,
@@ -125,7 +127,7 @@ export function generateShareFilename(pkg: ExamSharePackage): string {
 
 export function generateFullBackupFilename(backup: FullBackupPackage): string {
   const datePart = (backup.exportedAt || new Date().toISOString()).slice(0, 10);
-  return `PSC_Full_Backup_${backup.examHeadCount}Categories_${backup.totalQuestions}Q_${datePart}.json`;
+  return `PSC_Master_Backup_${backup.examHeadCount}Categories_${backup.totalQuestions}Q_${datePart}.json`;
 }
 
 export function createJsonFile(pkg: ExamSharePackage): File {
