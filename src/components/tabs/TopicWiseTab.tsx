@@ -5,12 +5,15 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Columns2,
   Download,
   Edit3,
   FileText,
   FolderPlus,
   Layers,
+  LayoutGrid,
   Link2,
+  List,
   Plus,
   Search,
   Share2,
@@ -44,6 +47,8 @@ interface TopicWiseTabProps {
   onStatusToast?: (message: string) => void;
 }
 
+type SyllabusLayoutMode = 'split' | 'grid' | 'list';
+
 export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
   examHeads,
   onStartTopicExam,
@@ -59,9 +64,10 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
   const renameTopic = useStudyPlannerStore((s) => s.renameTopic);
   const deleteTopic = useStudyPlannerStore((s) => s.deleteTopic);
 
-  // Category & search filters
+  // Category, search & layout mode
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [layoutMode, setLayoutMode] = useState<SyllabusLayoutMode>('split');
 
   // Inline creation states
   const [showNewCategory, setShowNewCategory] = useState(false);
@@ -80,7 +86,7 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
   const [renamingSubjId, setRenamingSubjId] = useState<string | null>(null);
   const [renameSubjDraft, setRenameSubjDraft] = useState('');
 
-  // Active Topic for Side Preview Pane
+  // Active Topic for Side Preview Pane / Drawer
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
   const [renamingTopicId, setRenamingTopicId] = useState<string | null>(null);
   const [renameTopicDraft, setRenameTopicDraft] = useState('');
@@ -166,7 +172,7 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [subjects, filteredTopics, selectedCategoryId, search]);
 
-  // Active topic for right-hand Side Preview
+  // Active topic for right-hand Side Preview or Drawer
   const activeTopic = useMemo(() => {
     if (activeTopicId) {
       const found = topics.find((t) => t.id === activeTopicId);
@@ -202,6 +208,12 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
       }),
     [topics, selectedIds, examHeads]
   );
+
+  const openTopicDrawer = (topicId: string, tab: DrawerTabMode) => {
+    setActiveTopicId(topicId);
+    setDrawerInitialTab(tab);
+    setDrawerOpen(true);
+  };
 
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -410,7 +422,7 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
         onChange={handleJsonUploadChange}
       />
 
-      {/* 1. Top Category & Master JSON Action Bar */}
+      {/* 1. Top Category, Layout Switcher & Master JSON Action Bar */}
       <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -438,6 +450,53 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
               <FolderPlus className="h-3.5 w-3.5 text-indigo-600" />
               New Category
             </button>
+
+            {/* Layout / View Switcher */}
+            <div
+              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
+              role="group"
+              aria-label="Syllabus QB layout mode"
+            >
+              <button
+                type="button"
+                onClick={() => setLayoutMode('split')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  layoutMode === 'split'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Split View (Subjects Tree + Side Notes Preview)"
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                Split
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('grid')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  layoutMode === 'grid'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Grid Cards View"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                Cards
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('list')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  layoutMode === 'list'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Compact List View"
+              >
+                <List className="h-3.5 w-3.5" />
+                List
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -560,517 +619,808 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
         )}
       </div>
 
-      {/* 2. Split-View Master-Detail Workspace (iPad & Desktop Side-by-Side) */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* LEFT PANE: Subjects -> Topics Tree */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm lg:col-span-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+      {/* 2. Workspace Content by Layout Mode */}
+      {layoutMode === 'split' ? (
+        /* SPLIT VIEW: Master-Detail Workspace (iPad & Desktop Side-by-Side) */
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* LEFT PANE: Subjects -> Topics Tree */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm lg:col-span-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search subjects or topics..."
+                  className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewSubject((prev) => !prev)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Subject
+              </button>
+            </div>
+
+            {showNewSubject && (
+              <form
+                onSubmit={handleCreateSubject}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newSubjectName}
+                  onChange={(e) => setNewSubjectName(e.target.value)}
+                  placeholder="Subject name (e.g., Kerala History)"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white"
+                >
+                  Add
+                </button>
+              </form>
+            )}
+
+            {subjectGroups.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
+                <BookMarked className="mx-auto h-8 w-8 text-slate-300" />
+                <p className="mt-2 font-semibold text-slate-700">No Syllabus Subjects Yet</p>
+                <p className="mt-1">
+                  Click <strong>+ Subject</strong> to add manually, or click{' '}
+                  <strong>Upload .json</strong> to import a full Category Syllabus or Master Backup.
+                </p>
+              </div>
+            ) : (
+              <div className="max-h-[68vh] space-y-2 overflow-y-auto pr-0.5">
+                {subjectGroups.map((group) => {
+                  const isCollapsed = Boolean(collapsedSubjects[group.name]);
+                  const subjRec = group.subjectRecord;
+
+                  return (
+                    <div
+                      key={group.name}
+                      className="rounded-xl border border-slate-200 bg-slate-50/50"
+                    >
+                      {/* Subject Header */}
+                      <div className="flex items-center justify-between gap-1.5 px-2.5 py-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedSubjects((prev) => ({
+                              ...prev,
+                              [group.name]: !prev[group.name],
+                            }))
+                          }
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-extrabold text-slate-800"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                          )}
+                          {subjRec && renamingSubjId === subjRec.id ? (
+                            <span
+                              className="flex items-center gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="text"
+                                value={renameSubjDraft}
+                                onChange={(e) => setRenameSubjDraft(e.target.value)}
+                                autoFocus
+                                className="w-32 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  renameSubject(subjRec.id, renameSubjDraft);
+                                  setRenamingSubjId(null);
+                                }}
+                                className="rounded bg-emerald-600 p-0.5 text-white"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRenamingSubjId(null)}
+                                className="rounded border border-slate-300 bg-white p-0.5 text-slate-500"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="truncate">{group.name}</span>
+                          )}
+                          <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                            {group.topics.length}
+                          </span>
+                        </button>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCollapsedSubjects((prev) => ({ ...prev, [group.name]: false }));
+                              setAddingTopicForSubject(
+                                addingTopicForSubject === group.name ? null : group.name
+                              );
+                            }}
+                            title="Add Topic to this Subject"
+                            className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
+                          >
+                            + Topic
+                          </button>
+                          {subjRec && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingSubjId(subjRec.id);
+                                  setRenameSubjDraft(subjRec.name);
+                                }}
+                                title="Rename Subject"
+                                className="rounded p-1 text-slate-400 hover:text-indigo-600"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteSubject(subjRec.id)}
+                                title="Remove Subject Header"
+                                className="rounded p-1 text-slate-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inline Add Topic form under this Subject */}
+                      {addingTopicForSubject === group.name && (
+                        <form
+                          onSubmit={(e) => handleCreateTopicUnderSubject(e, group.name)}
+                          className="space-y-1.5 border-t border-slate-200 bg-white p-2.5 text-xs"
+                        >
+                          <input
+                            type="text"
+                            required
+                            value={newTopicName}
+                            onChange={(e) => setNewTopicName(e.target.value)}
+                            placeholder="Topic name (e.g., Vaikom Satyagraha)"
+                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                          />
+                          <div className="flex gap-1.5">
+                            <input
+                              type="text"
+                              value={newTopicKeywords}
+                              onChange={(e) => setNewTopicKeywords(e.target.value)}
+                              placeholder="Keywords (opt, comma separated)"
+                              className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                            />
+                            <button
+                              type="submit"
+                              className="rounded-lg bg-indigo-600 px-3 py-1 font-semibold text-white"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {/* Topic Rows */}
+                      {!isCollapsed && (
+                        <div className="divide-y divide-slate-100 border-t border-slate-200 bg-white rounded-b-xl">
+                          {group.topics.length === 0 ? (
+                            <p className="px-3 py-2 text-[11px] text-slate-400">
+                              No topics yet. Click <strong>+ Topic</strong>.
+                            </p>
+                          ) : (
+                            group.topics.map((topic) => {
+                              const stats = computeTopicCombinedStats(topic, examHeads);
+                              const isSelected = activeTopic?.id === topic.id;
+                              const isChecked = Boolean(selectedIds[topic.id]);
+
+                              return (
+                                <div
+                                  key={topic.id}
+                                  onClick={() => setActiveTopicId(topic.id)}
+                                  className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition ${
+                                    isSelected
+                                      ? 'bg-indigo-50/90 text-indigo-950'
+                                      : 'hover:bg-slate-50 text-slate-800'
+                                  }`}
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      disabled={stats.totalCount === 0}
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={(e) =>
+                                        setSelectedIds((prev) => ({
+                                          ...prev,
+                                          [topic.id]: e.target.checked,
+                                        }))
+                                      }
+                                      className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                                    />
+                                    <span className="truncate font-semibold">{topic.name}</span>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1.5 text-[10px] font-bold">
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                                      {stats.totalCount} Q
+                                    </span>
+                                    <span className="text-emerald-700">
+                                      {stats.completenessPct}%
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT PANE: Topic Side Notes Preview + Open Question Bank */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
+            {!activeTopic || !activeTopicStats ? (
+              <div className="flex h-full min-h-[320px] flex-col items-center justify-center text-center text-xs text-slate-500">
+                <BookOpen className="h-10 w-10 text-slate-300" />
+                <p className="mt-3 text-sm font-bold text-slate-800">
+                  Select a Syllabus Topic to Preview Notes
+                </p>
+                <p className="mt-1 max-w-sm">
+                  Pick any topic on the left to read its study notes, key facts, and linked PYQs,
+                  then open its Question Bank or launch a practice exam.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Topic Header */}
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
+                  <div className="min-w-0 flex-1">
+                    {renamingTopicId === activeTopic.id ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={renameTopicDraft}
+                          onChange={(e) => setRenameTopicDraft(e.target.value)}
+                          autoFocus
+                          className="rounded-lg border border-indigo-400 px-2.5 py-1 text-sm font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            renameTopic(activeTopic.id, renameTopicDraft);
+                            setRenamingTopicId(null);
+                          }}
+                          className="rounded-lg bg-emerald-600 p-1.5 text-white"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRenamingTopicId(null)}
+                          className="rounded-lg border border-slate-200 p-1.5 text-slate-500"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <h2 className="truncate text-base font-extrabold text-slate-900">
+                          {activeTopic.name}
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingTopicId(activeTopic.id);
+                            setRenameTopicDraft(activeTopic.name);
+                          }}
+                          className="rounded p-1 text-slate-400 hover:text-indigo-600"
+                          title="Rename Topic"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
+                        {activeTopic.category}
+                      </span>
+                      {activeTopic.categoryId && categoryNameById.get(activeTopic.categoryId) && (
+                        <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-indigo-700">
+                          {categoryNameById.get(activeTopic.categoryId)}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-900">
+                        <Link2 className="h-3 w-3" />
+                        {activeTopicStats.linkedPyqCount} Linked PYQs
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Primary Open Question Bank CTA */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openTopicDrawer(activeTopic.id, 'questions')}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                    >
+                      <Layers className="h-4 w-4" />
+                      Open Question Bank ({activeTopicStats.totalCount} Qs)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Combined Mastery Bar */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                  <div className="flex items-center justify-between font-bold text-slate-700">
+                    <span>Combined Syllabus + PYQ Mastery</span>
+                    <span className="text-emerald-700">{activeTopicStats.completenessPct}%</span>
+                  </div>
+                  <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{ width: `${activeTopicStats.completenessPct}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    {activeTopicStats.syllabusCount} Syllabus Bank +{' '}
+                    {activeTopicStats.linkedPyqCount} Linked PYQ • {activeTopicStats.masteredCount}{' '}
+                    mastered • {activeTopicStats.wrongCount} wrong
+                  </p>
+                </div>
+
+                {/* Study Notes Preview */}
+                <div className="space-y-3 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+                      <FileText className="h-4 w-4 text-indigo-600" />
+                      Topic Study Notes &amp; Key Facts
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => openTopicDrawer(activeTopic.id, 'notes')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      Edit Notes &amp; Keywords
+                    </button>
+                  </div>
+
+                  {activeTopic.studyNotes && activeTopic.studyNotes.trim() ? (
+                    <p className="whitespace-pre-wrap leading-relaxed text-slate-800">
+                      {activeTopic.studyNotes.trim()}
+                    </p>
+                  ) : autoExtractedNotes.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold text-indigo-700">
+                        Auto-summarized from this topic&apos;s Question Bank explanations:
+                      </p>
+                      <ul className="list-disc space-y-1 pl-4 text-slate-700">
+                        {autoExtractedNotes.map((n, idx) => (
+                          <li key={idx}>{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      No study notes yet. Click <strong>Edit Notes &amp; Keywords</strong> or upload
+                      a Topic `.json` to populate background notes (also shown in the{' '}
+                      <strong>&apos;i&apos;</strong> hint popup when revising wrong answers).
+                    </p>
+                  )}
+
+                  {activeTopic.keyFacts && activeTopic.keyFacts.length > 0 && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                        Quick Key Facts
+                      </p>
+                      <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-800">
+                        {activeTopic.keyFacts.map((fact, idx) => (
+                          <li key={idx}>{fact}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {activeTopic.keywords && activeTopic.keywords.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <Tag className="h-3 w-3 text-slate-400" />
+                      {activeTopic.keywords.map((kw) => (
+                        <span
+                          key={kw}
+                          className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600"
+                        >
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Topic Action Footer */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={activeTopicStats.totalCount === 0}
+                      onClick={() => handlePracticeTopic(activeTopic)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-300"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" />
+                      Practice Topic
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        triggerJsonUpload({
+                          topicId: activeTopic.id,
+                          subjectName: activeTopic.category,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Import Qs (.json)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeTopic.questions.length === 0}
+                      onClick={() => handleExportTopic(activeTopic)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Export Topic
+                    </button>
+                  </div>
+
+                  {confirmDeleteTopicId === activeTopic.id ? (
+                    <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs">
+                      <span className="font-semibold text-rose-800">Delete topic?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteTopic(activeTopic.id);
+                          setConfirmDeleteTopicId(null);
+                          setActiveTopicId(null);
+                        }}
+                        className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteTopicId(null)}
+                        className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteTopicId(activeTopic.id)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/50 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* GRID CARDS OR COMPACT LIST VIEW */
+        <div className="space-y-4">
+          {/* Search & Add Subject Toolbar */}
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="relative min-w-[200px] flex-1 max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search subjects or topics..."
-                className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs focus:border-indigo-500 focus:outline-none"
+                placeholder="Search subjects, topics, or keywords..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-indigo-500 focus:outline-none"
               />
             </div>
             <button
               type="button"
               onClick={() => setShowNewSubject((prev) => !prev)}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               <Plus className="h-3.5 w-3.5" />
-              Subject
+              Add Subject
             </button>
+
+            {showNewSubject && (
+              <form
+                onSubmit={handleCreateSubject}
+                className="flex w-full flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs sm:w-auto sm:flex-1"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newSubjectName}
+                  onChange={(e) => setNewSubjectName(e.target.value)}
+                  placeholder="Subject name (e.g., Kerala History)"
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-indigo-600 px-3 py-1 font-semibold text-white"
+                >
+                  Save Subject
+                </button>
+              </form>
+            )}
           </div>
 
-          {showNewSubject && (
-            <form
-              onSubmit={handleCreateSubject}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2 text-xs"
-            >
-              <input
-                type="text"
-                required
-                value={newSubjectName}
-                onChange={(e) => setNewSubjectName(e.target.value)}
-                placeholder="Subject name (e.g., Kerala History)"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-              />
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-2.5 py-1 font-semibold text-white"
-              >
-                Add
-              </button>
-            </form>
-          )}
-
           {subjectGroups.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
-              <BookMarked className="mx-auto h-8 w-8 text-slate-300" />
-              <p className="mt-2 font-semibold text-slate-700">No Syllabus Subjects Yet</p>
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
+              <BookMarked className="mx-auto h-10 w-10 text-slate-300" />
+              <p className="mt-2 text-sm font-bold text-slate-800">No Syllabus Subjects Yet</p>
               <p className="mt-1">
-                Click <strong>+ Subject</strong> to add manually, or click{' '}
-                <strong>Upload .json</strong> to import a full Category Syllabus or Master Backup.
+                Click <strong>+ Add Subject</strong> or <strong>Upload .json</strong> to load your
+                Category Syllabus.
               </p>
             </div>
           ) : (
-            <div className="max-h-[68vh] space-y-2 overflow-y-auto pr-0.5">
-              {subjectGroups.map((group) => {
-                const isCollapsed = Boolean(collapsedSubjects[group.name]);
-                const subjRec = group.subjectRecord;
-
-                return (
-                  <div
-                    key={group.name}
-                    className="rounded-xl border border-slate-200 bg-slate-50/50"
-                  >
-                    {/* Subject Header */}
-                    <div className="flex items-center justify-between gap-1.5 px-2.5 py-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCollapsedSubjects((prev) => ({
-                            ...prev,
-                            [group.name]: !prev[group.name],
-                          }))
-                        }
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-extrabold text-slate-800"
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                        )}
-                        {subjRec && renamingSubjId === subjRec.id ? (
-                          <span
-                            className="flex items-center gap-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="text"
-                              value={renameSubjDraft}
-                              onChange={(e) => setRenameSubjDraft(e.target.value)}
-                              autoFocus
-                              className="w-32 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                renameSubject(subjRec.id, renameSubjDraft);
-                                setRenamingSubjId(null);
-                              }}
-                              className="rounded bg-emerald-600 p-0.5 text-white"
-                            >
-                              <Check className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setRenamingSubjId(null)}
-                              className="rounded border border-slate-300 bg-white p-0.5 text-slate-500"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </span>
-                        ) : (
-                          <span className="truncate">{group.name}</span>
-                        )}
-                        <span className="rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
-                          {group.topics.length}
-                        </span>
-                      </button>
-
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCollapsedSubjects((prev) => ({ ...prev, [group.name]: false }));
-                            setAddingTopicForSubject(
-                              addingTopicForSubject === group.name ? null : group.name
-                            );
-                          }}
-                          title="Add Topic to this Subject"
-                          className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100"
-                        >
-                          + Topic
-                        </button>
-                        {subjRec && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingSubjId(subjRec.id);
-                                setRenameSubjDraft(subjRec.name);
-                              }}
-                              title="Rename Subject"
-                              className="rounded p-1 text-slate-400 hover:text-indigo-600"
-                            >
-                              <Edit3 className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteSubject(subjRec.id)}
-                              title="Remove Subject Header"
-                              className="rounded p-1 text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </>
-                        )}
-                      </div>
+            <div className="space-y-4">
+              {subjectGroups.map((group) => (
+                <div
+                  key={group.name}
+                  className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-extrabold text-slate-900">{group.name}</h3>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                        {group.topics.length} Topic{group.topics.length === 1 ? '' : 's'}
+                      </span>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAddingTopicForSubject(
+                          addingTopicForSubject === group.name ? null : group.name
+                        )
+                      }
+                      className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      + Add Topic
+                    </button>
+                  </div>
 
-                    {/* Inline Add Topic form under this Subject */}
-                    {addingTopicForSubject === group.name && (
-                      <form
-                        onSubmit={(e) => handleCreateTopicUnderSubject(e, group.name)}
-                        className="space-y-1.5 border-t border-slate-200 bg-white p-2.5 text-xs"
+                  {addingTopicForSubject === group.name && (
+                    <form
+                      onSubmit={(e) => handleCreateTopicUnderSubject(e, group.name)}
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-2.5 text-xs"
+                    >
+                      <input
+                        type="text"
+                        required
+                        value={newTopicName}
+                        onChange={(e) => setNewTopicName(e.target.value)}
+                        placeholder="Topic name"
+                        className="min-w-[160px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={newTopicKeywords}
+                        onChange={(e) => setNewTopicKeywords(e.target.value)}
+                        placeholder="Keywords (comma separated)"
+                        className="min-w-[160px] flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-indigo-600 px-3 py-1 font-semibold text-white"
                       >
-                        <input
-                          type="text"
-                          required
-                          value={newTopicName}
-                          onChange={(e) => setNewTopicName(e.target.value)}
-                          placeholder="Topic name (e.g., Vaikom Satyagraha)"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
-                        />
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            value={newTopicKeywords}
-                            onChange={(e) => setNewTopicKeywords(e.target.value)}
-                            placeholder="Keywords (opt, comma separated)"
-                            className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
-                          />
-                          <button
-                            type="submit"
-                            className="rounded-lg bg-indigo-600 px-3 py-1 font-semibold text-white"
+                        Save Topic
+                      </button>
+                    </form>
+                  )}
+
+                  {group.topics.length === 0 ? (
+                    <p className="py-2 text-xs text-slate-400">
+                      No topics yet. Click <strong>+ Add Topic</strong>.
+                    </p>
+                  ) : layoutMode === 'grid' ? (
+                    /* GRID CARDS VIEW */
+                    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      {group.topics.map((topic) => {
+                        const stats = computeTopicCombinedStats(topic, examHeads);
+                        const isChecked = Boolean(selectedIds[topic.id]);
+                        const noteSnippet = topic.studyNotes?.trim();
+
+                        return (
+                          <div
+                            key={topic.id}
+                            className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 transition hover:border-indigo-300 hover:bg-white hover:shadow-sm"
                           >
-                            Save
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    {/* Topic Rows */}
-                    {!isCollapsed && (
-                      <div className="divide-y divide-slate-100 border-t border-slate-200 bg-white rounded-b-xl">
-                        {group.topics.length === 0 ? (
-                          <p className="px-3 py-2 text-[11px] text-slate-400">
-                            No topics yet. Click <strong>+ Topic</strong>.
-                          </p>
-                        ) : (
-                          group.topics.map((topic) => {
-                            const stats = computeTopicCombinedStats(topic, examHeads);
-                            const isSelected = activeTopic?.id === topic.id;
-                            const isChecked = Boolean(selectedIds[topic.id]);
-
-                            return (
-                              <div
-                                key={topic.id}
-                                onClick={() => setActiveTopicId(topic.id)}
-                                className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition ${
-                                  isSelected
-                                    ? 'bg-indigo-50/90 text-indigo-950'
-                                    : 'hover:bg-slate-50 text-slate-800'
-                                }`}
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <label className="flex min-w-0 items-start gap-2 cursor-pointer">
                                   <input
                                     type="checkbox"
                                     checked={isChecked}
                                     disabled={stats.totalCount === 0}
-                                    onClick={(e) => e.stopPropagation()}
                                     onChange={(e) =>
                                       setSelectedIds((prev) => ({
                                         ...prev,
                                         [topic.id]: e.target.checked,
                                       }))
                                     }
-                                    className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                                    className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
                                   />
-                                  <span className="truncate font-semibold">{topic.name}</span>
-                                </div>
-                                <div className="flex shrink-0 items-center gap-1.5 text-[10px] font-bold">
-                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
-                                    {stats.totalCount} Q
+                                  <span className="text-xs font-extrabold text-slate-900 leading-snug">
+                                    {topic.name}
                                   </span>
-                                  <span className="text-emerald-700">{stats.completenessPct}%</span>
-                                </div>
+                                </label>
+                                <span className="shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                  {stats.totalCount} Qs
+                                </span>
                               </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
 
-        {/* RIGHT PANE: Topic Side Notes Preview + Open Question Bank */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
-          {!activeTopic || !activeTopicStats ? (
-            <div className="flex h-full min-h-[320px] flex-col items-center justify-center text-center text-xs text-slate-500">
-              <BookOpen className="h-10 w-10 text-slate-300" />
-              <p className="mt-3 text-sm font-bold text-slate-800">
-                Select a Syllabus Topic to Preview Notes
-              </p>
-              <p className="mt-1 max-w-sm">
-                Pick any topic on the left to read its study notes, key facts, and linked PYQs,
-                then open its Question Bank or launch a practice exam.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {/* Topic Header */}
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3.5">
-                <div className="min-w-0 flex-1">
-                  {renamingTopicId === activeTopic.id ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={renameTopicDraft}
-                        onChange={(e) => setRenameTopicDraft(e.target.value)}
-                        autoFocus
-                        className="rounded-lg border border-indigo-400 px-2.5 py-1 text-sm font-bold"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          renameTopic(activeTopic.id, renameTopicDraft);
-                          setRenamingTopicId(null);
-                        }}
-                        className="rounded-lg bg-emerald-600 p-1.5 text-white"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRenamingTopicId(null)}
-                        className="rounded-lg border border-slate-200 p-1.5 text-slate-500"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800">
+                                  {stats.linkedPyqCount} PYQ
+                                </span>
+                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">
+                                  {stats.completenessPct}% mastery
+                                </span>
+                              </div>
+
+                              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500"
+                                  style={{ width: `${stats.completenessPct}%` }}
+                                />
+                              </div>
+
+                              {noteSnippet && (
+                                <p className="mt-2 line-clamp-2 text-[11px] text-slate-600">
+                                  {noteSnippet}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2.5">
+                              <button
+                                type="button"
+                                onClick={() => openTopicDrawer(topic.id, 'notes')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                              >
+                                <FileText className="h-3 w-3" />
+                                Notes
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openTopicDrawer(topic.id, 'questions')}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                              >
+                                <Layers className="h-3 w-3" />
+                                QB
+                              </button>
+                              <button
+                                type="button"
+                                disabled={stats.totalCount === 0}
+                                onClick={() => handlePracticeTopic(topic)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-300"
+                              >
+                                <Shuffle className="h-3 w-3" />
+                                Practice
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
-                    <div className="flex items-center gap-1.5">
-                      <h2 className="truncate text-base font-extrabold text-slate-900">
-                        {activeTopic.name}
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenamingTopicId(activeTopic.id);
-                          setRenameTopicDraft(activeTopic.name);
-                        }}
-                        className="rounded p-1 text-slate-400 hover:text-indigo-600"
-                        title="Rename Topic"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
+                    /* COMPACT LIST VIEW */
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                      {group.topics.map((topic) => {
+                        const stats = computeTopicCombinedStats(topic, examHeads);
+                        const isChecked = Boolean(selectedIds[topic.id]);
+
+                        return (
+                          <div
+                            key={topic.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-slate-50"
+                          >
+                            <div className="flex min-w-[180px] flex-1 items-center gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                disabled={stats.totalCount === 0}
+                                onChange={(e) =>
+                                  setSelectedIds((prev) => ({
+                                    ...prev,
+                                    [topic.id]: e.target.checked,
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600"
+                              />
+                              <span className="font-bold text-slate-900">{topic.name}</span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                {stats.totalCount} Qs
+                              </span>
+                              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                {stats.linkedPyqCount} PYQ
+                              </span>
+                              <span className="text-[11px] font-bold text-emerald-700">
+                                {stats.completenessPct}%
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openTopicDrawer(topic.id, 'notes')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                              >
+                                <FileText className="h-3 w-3" />
+                                Notes
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openTopicDrawer(topic.id, 'questions')}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                              >
+                                <Layers className="h-3 w-3" />
+                                QB
+                              </button>
+                              <button
+                                type="button"
+                                disabled={stats.totalCount === 0}
+                                onClick={() => handlePracticeTopic(topic)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-300"
+                              >
+                                <Shuffle className="h-3 w-3" />
+                                Practice
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTopicId(topic.id);
+                                  setLayoutMode('split');
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                                title="Open in Split View"
+                              >
+                                Split
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
-
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
-                      {activeTopic.category}
-                    </span>
-                    {activeTopic.categoryId && categoryNameById.get(activeTopic.categoryId) && (
-                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-indigo-700">
-                        {categoryNameById.get(activeTopic.categoryId)}
-                      </span>
-                    )}
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-amber-900">
-                      <Link2 className="h-3 w-3" />
-                      {activeTopicStats.linkedPyqCount} Linked PYQs
-                    </span>
-                  </div>
                 </div>
-
-                {/* Primary Open Question Bank CTA */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerInitialTab('questions');
-                      setDrawerOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
-                  >
-                    <Layers className="h-4 w-4" />
-                    Open Question Bank ({activeTopicStats.totalCount} Qs)
-                  </button>
-                </div>
-              </div>
-
-              {/* Combined Mastery Bar */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs">
-                <div className="flex items-center justify-between font-bold text-slate-700">
-                  <span>Combined Syllabus + PYQ Mastery</span>
-                  <span className="text-emerald-700">{activeTopicStats.completenessPct}%</span>
-                </div>
-                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                  <div
-                    className="h-full rounded-full bg-emerald-500 transition-all"
-                    style={{ width: `${activeTopicStats.completenessPct}%` }}
-                  />
-                </div>
-                <p className="mt-1.5 text-[11px] text-slate-500">
-                  {activeTopicStats.syllabusCount} Syllabus Bank + {activeTopicStats.linkedPyqCount}{' '}
-                  Linked PYQ • {activeTopicStats.masteredCount} mastered •{' '}
-                  {activeTopicStats.wrongCount} wrong
-                </p>
-              </div>
-
-              {/* Study Notes Preview */}
-              <div className="space-y-3 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
-                    <FileText className="h-4 w-4 text-indigo-600" />
-                    Topic Study Notes &amp; Key Facts
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDrawerInitialTab('notes');
-                      setDrawerOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
-                  >
-                    <Edit3 className="h-3 w-3" />
-                    Edit Notes &amp; Keywords
-                  </button>
-                </div>
-
-                {activeTopic.studyNotes && activeTopic.studyNotes.trim() ? (
-                  <p className="whitespace-pre-wrap leading-relaxed text-slate-800">
-                    {activeTopic.studyNotes.trim()}
-                  </p>
-                ) : autoExtractedNotes.length > 0 ? (
-                  <div className="space-y-1.5">
-                    <p className="text-[11px] font-semibold text-indigo-700">
-                      Auto-summarized from this topic&apos;s Question Bank explanations:
-                    </p>
-                    <ul className="list-disc space-y-1 pl-4 text-slate-700">
-                      {autoExtractedNotes.map((n, idx) => (
-                        <li key={idx}>{n}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-500">
-                    No study notes yet. Click <strong>Edit Notes &amp; Keywords</strong> or upload a
-                    Topic `.json` to populate background notes (also shown in the{' '}
-                    <strong>&apos;i&apos;</strong> hint popup when revising wrong answers).
-                  </p>
-                )}
-
-                {activeTopic.keyFacts && activeTopic.keyFacts.length > 0 && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                      Quick Key Facts
-                    </p>
-                    <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-800">
-                      {activeTopic.keyFacts.map((fact, idx) => (
-                        <li key={idx}>{fact}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {activeTopic.keywords && activeTopic.keywords.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <Tag className="h-3 w-3 text-slate-400" />
-                    {activeTopic.keywords.map((kw) => (
-                      <span
-                        key={kw}
-                        className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600"
-                      >
-                        {kw}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Topic Action Footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={activeTopicStats.totalCount === 0}
-                    onClick={() => handlePracticeTopic(activeTopic)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-300"
-                  >
-                    <Shuffle className="h-3.5 w-3.5" />
-                    Practice Topic
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerJsonUpload({
-                        topicId: activeTopic.id,
-                        subjectName: activeTopic.category,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    Import Qs (.json)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={activeTopic.questions.length === 0}
-                    onClick={() => handleExportTopic(activeTopic)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Export Topic
-                  </button>
-                </div>
-
-                {confirmDeleteTopicId === activeTopic.id ? (
-                  <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs">
-                    <span className="font-semibold text-rose-800">Delete topic?</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deleteTopic(activeTopic.id);
-                        setConfirmDeleteTopicId(null);
-                        setActiveTopicId(null);
-                      }}
-                      className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteTopicId(null)}
-                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteTopicId(activeTopic.id)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/50 px-2.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </button>
-                )}
-              </div>
+              ))}
             </div>
           )}
         </div>
-      </div>
+      )}
 
       {/* Topic Question Bank / Notes / Linked PYQs Drawer */}
       {drawerOpen && activeTopic && (
