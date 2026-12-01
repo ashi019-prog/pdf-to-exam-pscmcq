@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   Award,
+  ChevronDown,
+  ChevronUp,
   Clock,
   FilePlus2,
   FolderOpen,
@@ -43,6 +45,7 @@ export const HomeAnalyticsTab: React.FC<HomeAnalyticsTabProps> = ({
 }) => {
   const [filterHeadId, setFilterHeadId] = useState<string>('all');
   const [hoveredPoint, setHoveredPoint] = useState<ScoreTrendPoint | null>(null);
+  const [readinessExpanded, setReadinessExpanded] = useState<boolean>(true);
 
   const scopedAttempts = useMemo(
     () => filterAttemptsByExamHead(attempts, examHeads, filterHeadId),
@@ -260,7 +263,7 @@ export const HomeAnalyticsTab: React.FC<HomeAnalyticsTabProps> = ({
                 {summary.totalQuestionPool}
               </p>
               <p className="mt-1 text-xs font-medium text-slate-600">
-                Across {summary.totalExamHeads} Exam Head{summary.totalExamHeads === 1 ? '' : 's'}
+                Across {summary.totalExamHeads} Categor{summary.totalExamHeads === 1 ? 'y' : 'ies'}
               </p>
             </div>
 
@@ -317,7 +320,7 @@ export const HomeAnalyticsTab: React.FC<HomeAnalyticsTabProps> = ({
 
               {trendSeries.length === 0 ? (
                 <div className="mt-6 rounded-xl border border-dashed border-slate-200 py-12 text-center text-xs text-slate-500">
-                  No attempts match the selected Exam Head filter yet.
+                  No attempts match the selected Category filter yet.
                 </div>
               ) : (
                 <div className="relative mt-4">
@@ -575,91 +578,125 @@ export const HomeAnalyticsTab: React.FC<HomeAnalyticsTabProps> = ({
         </>
       )}
 
-      {/* C. Exam Head Readiness Summary Table */}
+      {/* C. Exam Head Readiness Summary Table (Collapsible) */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <div className="flex items-center gap-2">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 px-5 py-4 ${
+            readinessExpanded ? 'border-b border-slate-100' : ''
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setReadinessExpanded((prev) => !prev)}
+            className="flex items-center gap-2 text-left hover:text-indigo-700"
+          >
             <FolderOpen className="h-4 w-4 text-indigo-600" />
             <h3 className="text-sm font-bold text-slate-900">Exam Head Readiness Summary</h3>
+            {readinessExpanded ? (
+              <ChevronUp className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
+
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-medium text-slate-500">
+              {readinessRows.length} Categor{readinessRows.length === 1 ? 'y' : 'ies'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setReadinessExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
+            >
+              {readinessExpanded ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                  Minimize
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  Expand
+                </>
+              )}
+            </button>
           </div>
-          <span className="text-xs font-medium text-slate-500">
-            {readinessRows.length} Exam Head{readinessRows.length === 1 ? '' : 's'}
-          </span>
         </div>
 
-        {readinessRows.length === 0 ? (
-          <div className="px-5 py-8 text-center text-xs text-slate-500">
-            No Exam Heads saved yet. Create one in <strong>Upload &amp; Create</strong> or import a
-            shared <code className="rounded bg-slate-100 px-1 py-0.5">.json</code> bank.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  <th className="px-5 py-3">Exam Head</th>
-                  <th className="px-4 py-3">Pool &amp; Attempted Coverage</th>
-                  <th className="px-4 py-3">Attempts</th>
-                  <th className="px-4 py-3">Best / Avg Score</th>
-                  <th className="px-5 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {readinessRows.map((row) => (
-                  <tr key={row.examHeadId} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3.5">
-                      <p className="font-bold text-slate-900">{row.examHeadName}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {row.paperCount} merged paper{row.paperCount === 1 ? '' : 's'}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
-                        <span>
-                          {row.attemptedQuestions} / {row.totalQuestions} attempted
-                        </span>
-                        <span>{row.coveragePercent.toFixed(0)}%</span>
-                      </div>
-                      <div className="mt-1 h-1.5 w-36 overflow-hidden rounded-full bg-slate-200">
-                        <div
-                          className="h-full rounded-full bg-indigo-600"
-                          style={{ width: `${Math.min(100, row.coveragePercent)}%` }}
-                        />
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 font-semibold text-slate-800">
-                      {row.attemptsCount}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      {row.bestScorePercent !== null && row.averageScorePercent !== null ? (
-                        <span className="font-semibold text-slate-900">
-                          <span className="text-emerald-700">
-                            {row.bestScorePercent.toFixed(1)}%
-                          </span>{' '}
-                          <span className="text-slate-400">/</span>{' '}
-                          {row.averageScorePercent.toFixed(1)}%
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Not attempted</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        disabled={row.totalQuestions === 0}
-                        onClick={() => onLaunchMock(row.examHeadId)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:bg-slate-300"
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        Launch Mock
-                      </button>
-                    </td>
+        {readinessExpanded &&
+          (readinessRows.length === 0 ? (
+            <div className="px-5 py-8 text-center text-xs text-slate-500">
+              No Categories saved yet. Create one in <strong>Upload &amp; Create</strong> or import
+              a shared <code className="rounded bg-slate-100 px-1 py-0.5">.json</code> bank.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <th className="px-5 py-3">Category</th>
+                    <th className="px-4 py-3">Pool &amp; Attempted Coverage</th>
+                    <th className="px-4 py-3">Attempts</th>
+                    <th className="px-4 py-3">Best / Avg Score</th>
+                    <th className="px-5 py-3 text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {readinessRows.map((row) => (
+                    <tr key={row.examHeadId} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-3.5">
+                        <p className="font-bold text-slate-900">{row.examHeadName}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {row.paperCount} paper batch{row.paperCount === 1 ? '' : 'es'}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                          <span>
+                            {row.attemptedQuestions} / {row.totalQuestions} attempted
+                          </span>
+                          <span>{row.coveragePercent.toFixed(0)}%</span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-36 overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            className="h-full rounded-full bg-indigo-600"
+                            style={{ width: `${Math.min(100, row.coveragePercent)}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 font-semibold text-slate-800">
+                        {row.attemptsCount}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {row.bestScorePercent !== null && row.averageScorePercent !== null ? (
+                          <span className="font-semibold text-slate-900">
+                            <span className="text-emerald-700">
+                              {row.bestScorePercent.toFixed(1)}%
+                            </span>{' '}
+                            <span className="text-slate-400">/</span>{' '}
+                            {row.averageScorePercent.toFixed(1)}%
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Not attempted</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <button
+                          type="button"
+                          disabled={row.totalQuestions === 0}
+                          onClick={() => onLaunchMock(row.examHeadId)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:bg-slate-300"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          Launch Mock
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
       </div>
     </div>
   );
