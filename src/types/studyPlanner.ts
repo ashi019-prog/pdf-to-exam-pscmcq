@@ -1,6 +1,13 @@
 import { OptionKey, QuestionTableData } from './exam';
 import { QuestionAttemptStats } from './examHead';
 
+export interface SyllabusSubject {
+  id: string;
+  name: string;
+  categoryId?: string; // Optional link to a PYQ Category (ExamHead.id)
+  createdAt: string;
+}
+
 export interface TopicQuestion {
   id: string;
   topicId: string;
@@ -23,8 +30,8 @@ export interface TopicBank {
   name: string;
   category: string; // Subject / Unit name (e.g., "Kerala History & Renaissance", "Indian Polity")
   categoryId?: string; // Optional link to a PYQ Category (ExamHead.id)
-  studyNotes?: string; // Rich background / syllabus notes displayed in the 'i' info popup
-  keyFacts?: string[]; // Concise bullet facts for quick revision inside the 'i' popup
+  studyNotes?: string; // Rich background / syllabus notes displayed in side preview & 'i' popup
+  keyFacts?: string[]; // Concise bullet facts for quick revision
   keywords?: string[]; // Keywords used by Smart Auto-Linker to link PYQs to this topic
   targetQuestions: number; // Study target for completeness %
   createdAt: string;
@@ -60,6 +67,7 @@ export interface PlannerTask {
 }
 
 export interface StudyPlannerSnapshot {
+  subjects?: SyllabusSubject[];
   topics: TopicBank[];
   countdowns: ExamCountdown[];
   plannerTasks: PlannerTask[];
