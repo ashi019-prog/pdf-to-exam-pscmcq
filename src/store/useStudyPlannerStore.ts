@@ -6,6 +6,7 @@ import {
   PlannerScope,
   PlannerTask,
   StudyPlannerSnapshot,
+  SyllabusSubject,
   TopicBank,
   TopicQuestion,
   WeekdayKey,
@@ -26,9 +27,15 @@ export interface NewTopicQuestionInput {
 }
 
 interface StudyPlannerState {
+  subjects: SyllabusSubject[];
   topics: TopicBank[];
   countdowns: ExamCountdown[];
   plannerTasks: PlannerTask[];
+
+  // Custom Subject actions
+  createSubject: (name: string, categoryId?: string) => SyllabusSubject;
+  renameSubject: (subjectId: string, newName: string) => void;
+  deleteSubject: (subjectId: string) => void;
 
   // Topic Bank (Syllabus) actions
   createTopic: (
@@ -96,7 +103,7 @@ interface StudyPlannerState {
   deletePlannerTask: (taskId: string) => void;
   clearCompletedTasks: (scope: PlannerScope) => void;
 
-  // Full Backup v2 non-destructive merge
+  // Full Backup v2 / Master JSON non-destructive merge
   mergeSnapshot: (snapshot: StudyPlannerSnapshot) => {
     topicsAdded: number;
     questionsAdded: number;
@@ -108,17 +115,74 @@ interface StudyPlannerState {
 export const useStudyPlannerStore = create<StudyPlannerState>()(
   persist(
     (set, get) => ({
+      subjects: [],
       topics: [],
       countdowns: [],
       plannerTasks: [],
 
+      createSubject: (name, categoryId) => {
+        const clean = name.trim() || 'Untitled Subject';
+        const existing = get().subjects.find(
+          (s) =>
+            s.name.trim().toLowerCase() === clean.toLowerCase() &&
+            (s.categoryId ?? '') === (categoryId ?? '')
+        );
+        if (existing) return existing;
+
+        const created: SyllabusSubject = {
+          id: makeId('subj'),
+          name: clean,
+          categoryId: categoryId || undefined,
+          createdAt: new Date().toISOString(),
+        };
+        set((state) => ({
+          subjects: [...state.subjects, created],
+        }));
+        return created;
+      },
+
+      renameSubject: (subjectId, newName) => {
+        const clean = newName.trim();
+        if (!clean) return;
+        const target = get().subjects.find((s) => s.id === subjectId);
+        if (!target) return;
+        const oldName = target.name;
+        const targetCatId = target.categoryId;
+
+        set((state) => ({
+          subjects: state.subjects.map((s) => (s.id === subjectId ? { ...s, name: clean } : s)),
+          topics: state.topics.map((t) => {
+            const sameName = t.category.trim().toLowerCase() === oldName.trim().toLowerCase();
+            const sameCat = !targetCatId || t.categoryId === targetCatId;
+            return sameName && sameCat
+              ? { ...t, category: clean, updatedAt: new Date().toISOString() }
+              : t;
+          }),
+        }));
+      },
+
+      deleteSubject: (subjectId) =>
+        set((state) => ({
+          subjects: state.subjects.filter((s) => s.id !== subjectId),
+        })),
+
       createTopic: (name, category, targetQuestions = 50, options) => {
         const now = new Date().toISOString();
+        const subjName = category.trim() || 'General';
+        const catId = options && options.categoryId ? options.categoryId : undefined;
+
+        // Ensure subject exists in custom subjects list
+        const existingSubj = get().subjects.find(
+          (s) =>
+            s.name.trim().toLowerCase() === subjName.toLowerCase() &&
+            (s.categoryId ?? '') === (catId ?? '')
+        );
+
         const created: TopicBank = {
           id: makeId('topic'),
           name: name.trim() || 'Untitled Topic',
-          category: category.trim() || 'General',
-          categoryId: options && options.categoryId ? options.categoryId : undefined,
+          category: subjName,
+          categoryId: catId,
           studyNotes: options && options.studyNotes ? options.studyNotes.trim() : undefined,
           keyFacts: options && options.keyFacts ? options.keyFacts : undefined,
           keywords: options && options.keywords ? options.keywords : undefined,
@@ -127,7 +191,19 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
           updatedAt: now,
           questions: [],
         };
+
         set((state) => ({
+          subjects: existingSubj
+            ? state.subjects
+            : [
+                ...state.subjects,
+                {
+                  id: makeId('subj'),
+                  name: subjName,
+                  categoryId: catId,
+                  createdAt: now,
+                },
+              ],
           topics: [created, ...state.topics],
         }));
         return created;
@@ -373,6 +449,18 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         let countdownsAdded = 0;
         let tasksAdded = 0;
 
+        // 0. Merge Custom Subjects
+        const nextSubjects = [...current.subjects];
+        for (const incSubj of snapshot.subjects || []) {
+          const exists = nextSubjects.some(
+            (s) =>
+              s.id === incSubj.id ||
+              (s.name.trim().toLowerCase() === incSubj.name.trim().toLowerCase() &&
+                (s.categoryId ?? '') === (incSubj.categoryId ?? ''))
+          );
+          if (!exists) nextSubjects.push(incSubj);
+        }
+
         // 1. Merge Topics & Questions without duplicating existing questions
         const nextTopics = current.topics.map((t) => ({ ...t, questions: [...t.questions] }));
         for (const inc of snapshot.topics || []) {
@@ -433,6 +521,7 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         }
 
         set({
+          subjects: nextSubjects,
           topics: nextTopics,
           countdowns: nextCountdowns,
           plannerTasks: nextTasks,
