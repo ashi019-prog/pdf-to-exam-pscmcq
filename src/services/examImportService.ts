@@ -359,9 +359,94 @@ export interface CommitImportOptions {
   excludedQuestionIds?: string[];
 }
 
+function toIncomingVerifiedQuestions(items: ShareableQuestion[]): IncomingVerifiedQuestion[] {
+  return items.map((q) => ({
+    tempId: q.id,
+    text: q.text,
+    options: q.options,
+    correctOption: q.correctOption,
+    explanation: q.explanation,
+    background: q.background,
+    conceptTags: q.conceptTags,
+    topicId: q.topicId,
+    topicName: q.topic,
+    imageDataUrl: q.imageDataUrl,
+    table: q.table,
+  }));
+}
+
+interface GroupedImportBatch {
+  paperLabel: string;
+  examYear?: string;
+  questions: ShareableQuestion[];
+}
+
+/**
+ * Groups incoming questions by their original paper batch (`paperId` / `paperLabel`)
+ * so transferring a Category `.json` or Master `.json` (e.g. PC -> iPad) keeps every
+ * paper batch cleanly separated with its own label and exam year.
+ */
+function groupQuestionsByPaperBatch(
+  sourceQuestions: ShareableQuestion[],
+  includedPapers: ImportedPaperMeta[],
+  fallbackLabel: string,
+  examYearOverride?: string
+): GroupedImportBatch[] {
+  const byKey = new Map<string, GroupedImportBatch>();
+  const keyByLabel = new Map<string, string>();
+  const overrideYear =
+    examYearOverride && examYearOverride.trim() ? examYearOverride.trim() : undefined;
+
+  for (const meta of includedPapers) {
+    const key = meta.paperId || meta.paperLabel || fallbackLabel;
+    const label = (meta.paperLabel || fallbackLabel).trim();
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        paperLabel: label,
+        examYear: overrideYear ?? meta.examYear,
+        questions: [],
+      });
+    }
+    const lowerLabel = label.toLowerCase();
+    if (!keyByLabel.has(lowerLabel)) {
+      keyByLabel.set(lowerLabel, key);
+    }
+  }
+
+  for (const q of sourceQuestions) {
+    const qPaperId = (q.paperId || '').trim();
+    const qPaperLabel = (q.paperLabel || fallbackLabel).trim();
+    let group = qPaperId ? byKey.get(qPaperId) : undefined;
+
+    if (!group && qPaperLabel) {
+      const matchedKey = keyByLabel.get(qPaperLabel.toLowerCase());
+      if (matchedKey) {
+        group = byKey.get(matchedKey);
+      }
+    }
+
+    if (!group) {
+      const fallbackKey = qPaperId || qPaperLabel || 'imported-paper';
+      group = {
+        paperLabel: qPaperLabel || fallbackLabel,
+        examYear: overrideYear,
+        questions: [],
+      };
+      byKey.set(fallbackKey, group);
+      if (qPaperLabel) {
+        keyByLabel.set(qPaperLabel.toLowerCase(), fallbackKey);
+      }
+    }
+
+    group.questions.push(q);
+  }
+
+  return Array.from(byKey.values()).filter((g) => g.questions.length > 0);
+}
+
 /**
  * Non-destructively commits an analyzed import package to storage (Local Folder or IndexedDB).
- * Preserves 100% of existing questions and personal attempt stats on the device.
+ * Preserves 100% of existing questions, personal attempt stats, AND separate paper batches.
  */
 export async function commitImportedPackage(
   preview: ImportAnalysisPreview,
@@ -386,6 +471,7 @@ export async function commitImportedPackage(
     : preview.packageData.questions.filter((q) => excludedSet.has(q.id)).length;
 
   let targetHeadId: string;
+  let latestHead: ExamHead | null = shouldMerge ? preview.existingExamHead : null;
 
   if (shouldMerge && resolvedTargetHeadId) {
     targetHeadId = resolvedTargetHeadId;
@@ -404,59 +490,78 @@ export async function commitImportedPackage(
       }
     }
     targetHeadId = createdHead.id;
+    latestHead = createdHead;
   }
 
-  if (sourceQuestions.length === 0 && shouldMerge && preview.existingExamHead) {
+  if (sourceQuestions.length === 0 && latestHead) {
     return {
-      examHead: preview.existingExamHead,
+      examHead: latestHead,
       addedCount: 0,
       skippedDuplicates,
     };
   }
 
-  const defaultPaperLabel =
-    preview.packageData.includedPapers.length > 0
-      ? preview.packageData.includedPapers.map((p) => p.paperLabel).join(' + ')
-      : preview.packageData.examHeadName;
-  const paperLabel =
+  const hasExplicitLabelOverride = Boolean(
     options.paperLabelOverride && options.paperLabelOverride.trim()
-      ? options.paperLabelOverride.trim()
-      : defaultPaperLabel;
-
-  const firstPaperYear =
-    preview.packageData.includedPapers.length > 0
-      ? preview.packageData.includedPapers[0].examYear
-      : undefined;
-  const examYear =
-    options.examYearOverride && options.examYearOverride.trim()
-      ? options.examYearOverride.trim()
-      : firstPaperYear;
-
-  const verifiedBatch: IncomingVerifiedQuestion[] = sourceQuestions.map((q) => ({
-    tempId: q.id,
-    text: q.text,
-    options: q.options,
-    correctOption: q.correctOption,
-    explanation: q.explanation,
-    background: q.background,
-    conceptTags: q.conceptTags,
-    topicId: q.topicId,
-    topicName: q.topic,
-    imageDataUrl: q.imageDataUrl,
-    table: q.table,
-  }));
-
-  const updatedHead = await appendPaperToExamHead(
-    targetHeadId,
-    verifiedBatch,
-    {
-      paperLabel,
-      examYear,
-      parsedCount: preview.totalIncoming,
-      duplicatesRemoved: skippedDuplicates,
-    },
-    adapter
   );
+
+  if (hasExplicitLabelOverride) {
+    const paperLabel = options.paperLabelOverride!.trim();
+    const firstPaperYear =
+      preview.packageData.includedPapers.length > 0
+        ? preview.packageData.includedPapers[0].examYear
+        : undefined;
+    const examYear =
+      options.examYearOverride && options.examYearOverride.trim()
+        ? options.examYearOverride.trim()
+        : firstPaperYear;
+
+    const updatedHead = await appendPaperToExamHead(
+      targetHeadId,
+      toIncomingVerifiedQuestions(sourceQuestions),
+      {
+        paperLabel,
+        examYear,
+        parsedCount: preview.totalIncoming,
+        duplicatesRemoved: skippedDuplicates,
+      },
+      adapter
+    );
+
+    return {
+      examHead: updatedHead,
+      addedCount: sourceQuestions.length,
+      skippedDuplicates,
+    };
+  }
+
+  // Preserve each original paper batch separately when importing Category or Master .json
+  const groupedBatches = groupQuestionsByPaperBatch(
+    sourceQuestions,
+    preview.packageData.includedPapers,
+    preview.packageData.examHeadName,
+    options.examYearOverride
+  );
+
+  let updatedHead = latestHead;
+  for (let idx = 0; idx < groupedBatches.length; idx += 1) {
+    const batch = groupedBatches[idx];
+    updatedHead = await appendPaperToExamHead(
+      targetHeadId,
+      toIncomingVerifiedQuestions(batch.questions),
+      {
+        paperLabel: batch.paperLabel,
+        examYear: batch.examYear,
+        parsedCount: batch.questions.length,
+        duplicatesRemoved: idx === 0 ? skippedDuplicates : 0,
+      },
+      adapter
+    );
+  }
+
+  if (!updatedHead) {
+    throw new Error('Failed to save imported paper batches.');
+  }
 
   return {
     examHead: updatedHead,
@@ -467,7 +572,7 @@ export async function commitImportedPackage(
 
 /**
  * Non-destructively imports every Category (Exam Head) and any Syllabus/Planner snapshot
- * from a Full Backup (.json) file (v1 or v2).
+ * from a Full Backup (.json) file (v1 or v2), preserving separate paper batches.
  */
 export async function commitFullBackupImport(
   backup: FullBackupPackage,
