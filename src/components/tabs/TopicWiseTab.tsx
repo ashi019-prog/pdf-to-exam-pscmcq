@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Link2,
   List,
+  Maximize2,
   Plus,
   Search,
   Share2,
@@ -43,7 +44,7 @@ import {
 } from '../../services/syllabusJsonService';
 import { buildTopicWiseExam, TopicFilterMode } from '../../utils/mixedExamGenerator';
 import { autoMatchPyqsToTopics, computeTopicCombinedStats } from '../../utils/syllabusLinker';
-import { RichNotesViewer } from '../common/RichNotesViewer';
+import { FullNotesReaderModal, RichNotesViewer } from '../common/RichNotesViewer';
 import { DrawerTabMode, SyllabusTopicDrawer } from './SyllabusTopicDrawer';
 
 interface TopicWiseTabProps {
@@ -97,7 +98,7 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
   const [renameSubjDraft, setRenameSubjDraft] = useState('');
   const [confirmDeleteSubjId, setConfirmDeleteSubjId] = useState<string | null>(null);
 
-  // Active Topic for Side Preview Pane / Drawer
+  // Active Topic for Side Preview Pane / Drawer / Full Notes Reader
   const [activeTopicId, setActiveTopicId] = useState<string | null>(null);
   const [renamingTopicId, setRenamingTopicId] = useState<string | null>(null);
   const [renameTopicDraft, setRenameTopicDraft] = useState('');
@@ -109,8 +110,9 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
   const [practiceCount, setPracticeCount] = useState<number>(25);
   const [practiceFilter, setPracticeFilter] = useState<TopicFilterMode>('all');
 
-  // Drawer state (Open Question Bank / Edit Notes / Linked PYQs)
+  // Drawer & Full Notes Reader modal state
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [fullNotesOpen, setFullNotesOpen] = useState(false);
   const [drawerInitialTab, setDrawerInitialTab] = useState<DrawerTabMode>('questions');
 
   // Async action states
@@ -1047,6 +1049,15 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => setFullNotesOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"
+                        title="Open Full-Screen Notes Reader"
+                      >
+                        <Maximize2 className="h-3 w-3" />
+                        Full Notes
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openTopicDrawer(activeTopic.id, 'notes')}
                         className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
                       >
@@ -1417,11 +1428,23 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
                             <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2.5">
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setActiveTopicId(topic.id);
+                                  setFullNotesOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"
+                                title="Read Full Notes"
+                              >
+                                <Maximize2 className="h-3 w-3" />
+                                Full Notes
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => openTopicDrawer(topic.id, 'notes')}
-                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
                                 <FileText className="h-3 w-3" />
-                                Notes
+                                Edit
                               </button>
                               <button
                                 type="button"
@@ -1485,11 +1508,23 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setActiveTopicId(topic.id);
+                                  setFullNotesOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2 py-1 text-[11px] font-bold text-indigo-800 hover:bg-indigo-50"
+                                title="Read Full Notes"
+                              >
+                                <Maximize2 className="h-3 w-3" />
+                                Full Notes
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => openTopicDrawer(topic.id, 'notes')}
-                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                               >
                                 <FileText className="h-3 w-3" />
-                                Notes
+                                Edit
                               </button>
                               <button
                                 type="button"
@@ -1530,6 +1565,26 @@ export const TopicWiseTab: React.FC<TopicWiseTabProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Full-Screen Topic Notes Reader Modal */}
+      {fullNotesOpen && activeTopic && activeTopicStats && (
+        <FullNotesReaderModal
+          topic={activeTopic}
+          categoryName={
+            activeTopic.categoryId ? categoryNameById.get(activeTopic.categoryId) : undefined
+          }
+          questionCount={activeTopicStats.totalCount}
+          onClose={() => setFullNotesOpen(false)}
+          onEditNotes={() => {
+            setFullNotesOpen(false);
+            openTopicDrawer(activeTopic.id, 'notes');
+          }}
+          onPracticeTopic={() => {
+            setFullNotesOpen(false);
+            handlePracticeTopic(activeTopic);
+          }}
+        />
       )}
 
       {/* Topic Question Bank / Rich Notes / Linked PYQs Drawer */}
