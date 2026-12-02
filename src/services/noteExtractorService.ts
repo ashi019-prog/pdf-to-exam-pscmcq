@@ -143,7 +143,7 @@ export async function compressImageFileToDataUrl(
 }
 
 /**
- * Detects simple structured tables inside plain/PDF lines (pipe-separated or 3+ consecutive `Key : Value` rows).
+ * Detects simple structured tables inside plain/PDF lines (pipe-separated or 3+ consecutive Key : Value rows).
  */
 function detectTablesFromLines(lines: string[]): Array<{ headers: string[]; rows: string[][] }> {
   const tables: Array<{ headers: string[]; rows: string[][] }> = [];
@@ -184,7 +184,7 @@ function detectTablesFromLines(lines: string[]): Array<{ headers: string[]; rows
   }
   flushDelim();
 
-  // Pass 2: Consecutive `Key : Value` or `Key — Value` pairs (3+ rows)
+  // Pass 2: Consecutive Key : Value or Key — Value pairs (3+ rows)
   let kvRows: string[][] = [];
   const flushKv = () => {
     if (kvRows.length >= 3) {
@@ -274,7 +274,7 @@ async function extractPhotoNote(
     suggestedKeywords,
     summary: ocrText
       ? `Photo added + OCR extracted ${ocrText.length} characters (${suggestedKeywords.length} keywords).`
-      : `Photo added to notes (no readable OCR text detected).`,
+      : 'Photo added to notes (no readable OCR text detected).',
   };
 }
 
@@ -361,15 +361,17 @@ async function extractPdfNote(
   };
 }
 
+type ZipEntryMap = Map<string, Uint8Array>;
+
 /**
  * Minimal pure-TypeScript ZIP reader using native DecompressionStream('deflate-raw')
  * so .docx files can be unpacked 100% offline in Chrome, Edge, and iPadOS Safari without extra npm packages.
  */
-async function readZipEntries(buffer: ArrayBuffer): Promise> {
+async function readZipEntries(buffer: ArrayBuffer): Promise<ZipEntryMap> {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const decoder = new TextDecoder('utf-8');
-  const entries = new Map<string, Uint8Array>();
+  const entries: ZipEntryMap = new Map<string, Uint8Array>();
 
   // Locate End of Central Directory (EOCD) signature 0x06054b50
   let eocdOffset = -1;
@@ -428,7 +430,7 @@ async function readZipEntries(buffer: ArrayBuffer): Promise> {
 
 /**
  * 3. WORD NOTE EXTRACTOR (.docx)
- * Extracts paragraphs, native Word tables (<w:tbl>), and embedded images (word/media/*).
+ * Extracts paragraphs, native Word tables (<w:tbl>), and embedded images (word/media/).
  */
 async function extractDocxNote(
   file: File,
@@ -508,7 +510,7 @@ async function extractDocxNote(
     });
   }
 
-  // Extract up to 4 embedded images from word/media/*
+  // Extract up to 4 embedded images from word/media/
   let imgCount = 0;
   for (const [entryName, imgBytes] of entries.entries()) {
     if (!/^word\/media\/.+\.(?:png|jpe?g|webp)$/i.test(entryName)) continue;
