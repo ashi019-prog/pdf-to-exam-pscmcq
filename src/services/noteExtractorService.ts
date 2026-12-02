@@ -27,16 +27,16 @@ const STOP_WORDS = new Set([
 ]);
 
 /**
- * Extracts high-signal keywords (years, constitutional articles, proper nouns, frequent terms)
+ * Extracts high-signal keywords (years, constitutional articles, proper nouns, Malayalam/English terms)
  * from uploaded note text so existing and future PYQs auto-link accurately.
  */
-export function extractKeywordsFromNoteText(text: string, maxCount = 18): string[] {
+export function extractKeywordsFromNoteText(text: string, maxCount = 20): string[] {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (!clean) return [];
 
   const scores = new Map<string, number>();
 
-  // 1. Multi-word Proper Noun phrases (e.g., "Vaikom Satyagraha", "Sree Narayana Guru")
+  // 1. Multi-word Proper Noun phrases (e.g., "Vaikom Satyagraha", "Bohr Model")
   const phraseMatches = clean.match(/\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){1,3}\b/g) ?? [];
   for (const phrase of phraseMatches) {
     const p = phrase.trim();
@@ -75,13 +75,13 @@ export function extractKeywordsFromNoteText(text: string, maxCount = 18): string
 }
 
 /**
- * Extracts concise bullet key facts from raw note text.
+ * Extracts concise bullet key facts from raw note text (supports English & Malayalam).
  */
-export function extractKeyFactsFromNoteText(text: string, maxCount = 8): string[] {
+export function extractKeyFactsFromNoteText(text: string, maxCount = 10): string[] {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.replace(/^[-•*▪●\d.)]+\s*/, '').trim())
-    .filter((l) => l.length >= 18 && l.length <= 180);
+    .filter((l) => l.length >= 18 && l.length <= 200);
 
   const facts: string[] = [];
   const seen = new Set<string>();
@@ -90,7 +90,7 @@ export function extractKeyFactsFromNoteText(text: string, maxCount = 8): string[
     const lower = line.toLowerCase();
     if (seen.has(lower)) continue;
     const looksFactual =
-      /(?:17|18|19|20)\d{2}|:|—|–|\b(?:article|amendment|founded|established|started|known as|capital|river|wrote|author|act|treaty|award)\b/i.test(
+      /(?:17|18|19|20)\d{2}|:|—|–|=|\b(?:article|amendment|founded|established|started|known as|capital|river|wrote|author|act|treaty|award|rule|principle)\b/i.test(
         line
       );
     if (looksFactual) {
@@ -148,7 +148,6 @@ export async function compressImageFileToDataUrl(
 function detectTablesFromLines(lines: string[]): Array<{ headers: string[]; rows: string[][] }> {
   const tables: Array<{ headers: string[]; rows: string[][] }> = [];
 
-  // Pass 1: Pipe or tab delimited rows
   let currentDelimRows: string[][] = [];
   const flushDelim = () => {
     if (currentDelimRows.length >= 2) {
@@ -184,7 +183,6 @@ function detectTablesFromLines(lines: string[]): Array<{ headers: string[]; rows
   }
   flushDelim();
 
-  // Pass 2: Consecutive Key : Value or Key — Value pairs (3+ rows)
   let kvRows: string[][] = [];
   const flushKv = () => {
     if (kvRows.length >= 3) {
@@ -211,6 +209,91 @@ function detectTablesFromLines(lines: string[]): Array<{ headers: string[]; rows
   flushKv();
 
   return tables.slice(0, 4);
+}
+
+/**
+ * 0. SELF-CONTAINED HTML RICH NOTE EXTRACTOR (.html, .htm)
+ * Preserves 100% exact PDF-like styling, Malayalam Unicode fonts, SVG/PNG graphs, callout boxes,
+ * and tables inside a sandboxed HTML block, while extracting clean DOM text & table rows for
+ * Auto-Linking PYQs and Generating 4-Option MCQs.
+ */
+async function extractHtmlNote(
+  file: File,
+  onProgress?: (msg: string) => void
+): Promise<ExtractedNotePayload> {
+  if (onProgress) onProgress('Reading self-contained HTML note...');
+  const rawHtml = await file.text();
+  if (!rawHtml.trim()) {
+    throw new Error('The selected HTML file is empty.');
+  }
+
+  // Strip <script> tags cleanly while preserving all CSS, HTML, SVG, tables & Malayalam text
+  const safeHtml = rawHtml.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(safeHtml, 'text/html');
+
+  // Remove style/script/svg text noise from a cloned body to extract clean readable Unicode text
+  const bodyClone = doc.body ? (doc.body.cloneNode(true) as HTMLElement) : null;
+  let cleanText = '';
+  let tableCount = 0;
+
+  if (bodyClone) {
+    const noisy = Array.from(bodyClone.querySelectorAll('style, script, noscript'));
+    for (const el of noisy) el.remove();
+
+    tableCount = bodyClone.querySelectorAll('table').length;
+
+    // Collect paragraph, list, heading, and table-row lines cleanly
+    const textLines: string[] = [];
+    const blockEls = Array.from(
+      bodyClone.querySelectorAll('h1, h2, h3, h4, p, li, tr')
+    );
+    for (const el of blockEls) {
+      if (el.tagName.toLowerCase() === 'tr') {
+        const cells = Array.from(el.querySelectorAll('th, td'))
+          .map((c) => (c.textContent ?? '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        if (cells.length >= 2) {
+          textLines.push(cells.join(' : '));
+        }
+      } else {
+        const txt = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (txt) textLines.push(txt);
+      }
+    }
+    cleanText =
+      textLines.length > 0
+        ? textLines.join('\n')
+        : (bodyClone.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  const titleEl = doc.querySelector('title, h1');
+  const detectedTitle =
+    titleEl && titleEl.textContent && titleEl.textContent.trim()
+      ? titleEl.textContent.trim().slice(0, 90)
+      : file.name.replace(/\.html?$/i, '');
+
+  const blocks: NewNoteBlockInput[] = [
+    {
+      type: 'html',
+      title: detectedTitle,
+      htmlContent: safeHtml,
+      sourceFileName: file.name,
+      extractedText: cleanText.slice(0, 20000) || undefined,
+    },
+  ];
+
+  const suggestedKeywords = extractKeywordsFromNoteText(cleanText);
+  const suggestedKeyFacts = extractKeyFactsFromNoteText(cleanText);
+
+  return {
+    blocks,
+    extractedText: cleanText,
+    suggestedKeyFacts,
+    suggestedKeywords,
+    summary: `Loaded HTML Rich Note "${detectedTitle}" (${tableCount} table${tableCount === 1 ? '' : 's'}, ${suggestedKeywords.length} keywords ready for PYQ linking & MCQ generation).`,
+  };
 }
 
 /**
@@ -279,8 +362,10 @@ async function extractPhotoNote(
 }
 
 /**
- * 2. PDF NOTE EXTRACTOR (.pdf)
- * Extracts text across all pages using pdfjs-dist and detects structured tables.
+ * 2. VISUAL PDF NOTE EXTRACTOR (.pdf)
+ * Renders each PDF page via pdfjs-dist canvas into crisp visual pages so Malayalam fonts,
+ * diagrams, graphs, tables & math formulas display 100% identically to the original PDF,
+ * while extracting background text silently for PYQ Auto-Linking & MCQ generation.
  */
 async function extractPdfNote(
   file: File,
@@ -292,11 +377,15 @@ async function extractPdfNote(
   const pdf = await loadingTask.promise;
 
   const pageTexts: string[] = [];
-  const maxPages = Math.min(pdf.numPages, 35);
+  const blocks: NewNoteBlockInput[] = [];
+  const maxPages = Math.min(pdf.numPages, 20);
+  const baseTitle = file.name.replace(/\.pdf$/i, '');
 
   for (let pageNum = 1; pageNum <= maxPages; pageNum += 1) {
-    if (onProgress) onProgress(`Reading PDF page ${pageNum} of ${maxPages}...`);
+    if (onProgress) onProgress(`Rendering PDF page ${pageNum} of ${maxPages}...`);
     const page = await pdf.getPage(pageNum);
+
+    // A. Extract background text for Auto-Linker & MCQ generator
     const content = await page.getTextContent();
     let currentLine = '';
     let lastY: number | null = null;
@@ -316,39 +405,43 @@ async function extractPdfNote(
       if (y !== null) lastY = y;
     }
     if (currentLine.trim()) lines.push(currentLine.trim());
-    if (lines.length > 0) {
-      pageTexts.push(lines.join('\n'));
+    const pageText = lines.join('\n').trim();
+    if (pageText) pageTexts.push(pageText);
+
+    // B. Render exact visual PDF page onto canvas (preserves 100% Malayalam fonts, graphs & layout!)
+    try {
+      const viewport = page.getViewport({ scale: 1.35 });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const pageDataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        blocks.push({
+          type: 'image',
+          title: `${baseTitle} — Page ${pageNum} / ${maxPages}`,
+          imageDataUrl: pageDataUrl,
+          sourceFileName: file.name,
+          extractedText: pageText || undefined,
+        });
+      }
+    } catch {
+      if (pageText) {
+        blocks.push({
+          type: 'text',
+          title: `${baseTitle} — Page ${pageNum}`,
+          content: pageText,
+          sourceFileName: file.name,
+          extractedText: pageText,
+        });
+      }
     }
   }
 
   const fullText = pageTexts.join('\n\n').trim();
-  const allLines = fullText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const detectedTables = detectTablesFromLines(allLines);
-
-  const blocks: NewNoteBlockInput[] = [];
-  if (fullText) {
-    blocks.push({
-      type: 'text',
-      title: `PDF Notes: ${file.name.replace(/\.pdf$/i, '')}`,
-      content: fullText.slice(0, 12000),
-      sourceFileName: file.name,
-      extractedText: fullText.slice(0, 12000),
-    });
-  }
-
-  for (let i = 0; i < detectedTables.length; i += 1) {
-    blocks.push({
-      type: 'table',
-      title: `Table #${i + 1} from ${file.name}`,
-      headers: detectedTables[i].headers,
-      rows: detectedTables[i].rows,
-      sourceFileName: file.name,
-    });
-  }
-
   const suggestedKeywords = extractKeywordsFromNoteText(fullText);
   const suggestedKeyFacts = extractKeyFactsFromNoteText(fullText);
 
@@ -357,7 +450,7 @@ async function extractPdfNote(
     extractedText: fullText,
     suggestedKeyFacts,
     suggestedKeywords,
-    summary: `Extracted ${maxPages} PDF page${maxPages === 1 ? '' : 's'} (${detectedTables.length} tables, ${suggestedKeywords.length} keywords).`,
+    summary: `Rendered ${maxPages} visual PDF page${maxPages === 1 ? '' : 's'} with exact fonts & diagrams (${suggestedKeywords.length} keywords indexed).`,
   };
 }
 
@@ -373,7 +466,6 @@ async function readZipEntries(buffer: ArrayBuffer): Promise<ZipEntryMap> {
   const decoder = new TextDecoder('utf-8');
   const entries: ZipEntryMap = new Map<string, Uint8Array>();
 
-  // Locate End of Central Directory (EOCD) signature 0x06054b50
   let eocdOffset = -1;
   const minOffset = Math.max(0, bytes.length - 65557);
   for (let i = bytes.length - 22; i >= minOffset; i -= 1) {
@@ -510,7 +602,6 @@ async function extractDocxNote(
     });
   }
 
-  // Extract up to 4 embedded images from word/media/
   let imgCount = 0;
   for (const [entryName, imgBytes] of entries.entries()) {
     if (!/^word\/media\/.+\.(?:png|jpe?g|webp)$/i.test(entryName)) continue;
@@ -586,13 +677,17 @@ async function extractPlainTextNote(file: File): Promise<ExtractedNotePayload> {
 }
 
 /**
- * Unified offline entry point: accepts Photo (.png/.jpg/.webp), PDF (.pdf), Word (.docx), or Text (.txt/.md).
+ * Unified offline entry point: accepts HTML (.html/.htm), Photo (.png/.jpg/.webp),
+ * PDF (.pdf rendered visually with exact Malayalam fonts), Word (.docx), or Text (.txt/.md).
  */
 export async function extractRichNoteFromFile(
   file: File,
   onProgress?: (msg: string) => void
 ): Promise<ExtractedNotePayload> {
   const lower = file.name.toLowerCase();
+  if (file.type === 'text/html' || /\.html?$/.test(lower)) {
+    return extractHtmlNote(file, onProgress);
+  }
   if (file.type.startsWith('image/') || /\.(?:png|jpe?g|webp)$/.test(lower)) {
     return extractPhotoNote(file, onProgress);
   }
@@ -606,11 +701,11 @@ export async function extractRichNoteFromFile(
     return extractDocxNote(file, onProgress);
   }
   if (lower.endsWith('.doc')) {
-    throw new Error('Legacy .doc format is not supported directly. Please save as .docx or .pdf and upload.');
+    throw new Error('Legacy .doc format is not supported directly. Please save as .docx, .html, or .pdf and upload.');
   }
   if (lower.endsWith('.txt') || lower.endsWith('.md')) {
     return extractPlainTextNote(file);
   }
 
-  throw new Error('Unsupported note file. Please upload a Photo (.jpg/.png), PDF (.pdf), Word (.docx), or Text (.txt/.md) file.');
+  throw new Error('Unsupported note file. Please upload an HTML (.html), PDF (.pdf), Word (.docx), Photo (.jpg/.png), or Text (.txt/.md) file.');
 }
