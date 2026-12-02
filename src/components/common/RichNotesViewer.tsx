@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Edit3,
+  FileCode2,
   FileText,
   Image as ImageIcon,
   Maximize2,
@@ -51,6 +52,7 @@ export const RichNotesViewer: React.FC<RichNotesViewerProps> = ({
               {block.type === 'image' && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
               {block.type === 'table' && <Table2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />}
               {block.type === 'drawing' && <PenTool className="h-3.5 w-3.5 shrink-0 text-purple-600" />}
+              {block.type === 'html' && <FileCode2 className="h-3.5 w-3.5 shrink-0 text-teal-600" />}
               <span className="truncate">
                 {block.title ||
                   (block.type === 'image'
@@ -59,6 +61,8 @@ export const RichNotesViewer: React.FC<RichNotesViewerProps> = ({
                     ? 'Table Note'
                     : block.type === 'drawing'
                     ? 'Sketch / Diagram'
+                    : block.type === 'html'
+                    ? 'Rich HTML Note'
                     : 'Text Note')}
               </span>
               {block.sourceFileName && (
@@ -94,6 +98,21 @@ export const RichNotesViewer: React.FC<RichNotesViewerProps> = ({
               )}
             </div>
           </div>
+
+
+          {/* SELF-CONTAINED HTML RICH NOTE BLOCK (Exact PDF-like layout & Malayalam fonts) */}
+          {block.type === 'html' && block.htmlContent && (
+            <div className="mt-2 overflow-hidden rounded-lg border border-slate-200 bg-white">
+              <iframe
+                title={block.title || 'Rich HTML Study Note'}
+                srcDoc={block.htmlContent}
+                sandbox="allow-same-origin"
+                className={`w-full border-0 bg-white ${
+                  expanded ? 'h-[72vh]' : compact ? 'h-64' : 'h-96'
+                }`}
+              />
+            </div>
+          )}
 
           {/* TEXT BLOCK */}
           {block.type === 'text' && block.content && (
