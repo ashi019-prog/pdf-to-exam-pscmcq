@@ -10,18 +10,23 @@ import {
   FolderOpen,
   Layers,
   LayoutGrid,
+  Link2,
   List,
   Plus,
   Search,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { ExamResult, OPTION_KEYS, OptionKey } from '../../types/exam';
 import { ExamHead, PooledQuestion } from '../../types/examHead';
+import { TopicBank } from '../../types/studyPlanner';
+import { useStudyPlannerStore } from '../../store/useStudyPlannerStore';
 import {
+  bulkLinkQuestionsToTopics,
   deleteExamHead,
   deletePaperBatchFromExamHead,
   deleteQuestionFromExamHead,
@@ -29,6 +34,7 @@ import {
   updateQuestionInExamHead,
 } from '../../services/examHeadManager';
 import { buildSharePackage, downloadShareFile } from '../../services/examShareService';
+import { autoMatchPyqsToTopics } from '../../utils/syllabusLinker';
 
 interface MockTestsTabProps {
   examHeads: ExamHead[];
@@ -41,6 +47,7 @@ interface MockTestsTabProps {
 
 type SortMode = 'recent' | 'questions' | 'name';
 type ViewMode = 'grid' | 'list';
+type PoolSortMode = 'pool' | 'syllabus';
 
 function getLastAttemptForHead(head: ExamHead, attempts: ExamResult[]): ExamResult | null {
   const matching = attempts
@@ -61,6 +68,8 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
   onImportToHead,
   onDataChanged,
 }) => {
+  const syllabusTopics = useStudyPlannerStore((s) => s.topics);
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortMode, setSortMode] = useState<SortMode>('recent');
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
@@ -70,6 +79,10 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
   const [renameDraft, setRenameDraft] = useState<string>('');
   const [savingRename, setSavingRename] = useState<boolean>(false);
 
+  // Syllabus Scan & Link status
+  const [scanningAll, setScanningAll] = useState<boolean>(false);
+  const [scanMessage, setScanMessage] = useState<string | null>(null);
+
   // Manage Pool Slide-Over Drawer state
   const [managingHeadId, setManagingHeadId] = useState<string | null>(null);
   const [batchesExpanded, setBatchesExpanded] = useState<boolean>(true);
@@ -77,14 +90,27 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
   const [deletingBatchId, setDeletingBatchId] = useState<string | null>(null);
   const [poolSearch, setPoolSearch] = useState<string>('');
   const [paperFilter, setPaperFilter] = useState<string>('all');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
+  const [topicFilter, setTopicFilter] = useState<string>('all');
+  const [poolSortMode, setPoolSortMode] = useState<PoolSortMode>('pool');
+  const [scanningDrawer, setScanningDrawer] = useState<boolean>(false);
+  const [drawerScanMsg, setDrawerScanMsg] = useState<string | null>(null);
+
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{
     text: string;
     options: Record<OptionKey, string>;
     correctOption: OptionKey;
     explanation: string;
+    topicId: string;
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const topicById = useMemo(() => {
+    const map = new Map<string, TopicBank>();
+    for (const t of syllabusTopics) map.set(t.id, t);
+    return map;
+  }, [syllabusTopics]);
 
   const filteredHeads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -114,19 +140,94 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
     [examHeads, managingHeadId]
   );
 
+  // Topics eligible for the currently open Category (prefer category-matched or global topics)
+  const drawerEligibleTopics = useMemo(() => {
+    if (!managingHead) return syllabusTopics;
+    return syllabusTopics.filter(
+      (t) => !t.categoryId || t.categoryId === managingHead.id
+    );
+  }, [syllabusTopics, managingHead]);
+
+  // Group eligible topics by Subject for clean <optgroup> dropdowns
+  const drawerTopicsBySubject = useMemo(() => {
+    const groups = new Map<string, TopicBank[]>();
+    for (const t of drawerEligibleTopics) {
+      const subj = (t.category || 'General').trim();
+      const arr = groups.get(subj) ?? [];
+      arr.push(t);
+      groups.set(subj, arr);
+    }
+    return Array.from(groups.entries())
+      .map(([subject, list]) => ({
+        subject,
+        topics: [...list].sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      .sort((a, b) => a.subject.localeCompare(b.subject));
+  }, [drawerEligibleTopics]);
+
+  const drawerLinkedCount = useMemo(() => {
+    if (!managingHead) return 0;
+    return managingHead.questions.filter((q) => Boolean(q.topicId)).length;
+  }, [managingHead]);
+
   const drawerQuestions = useMemo(() => {
     if (!managingHead) return [];
     const q = poolSearch.trim().toLowerCase();
-    return managingHead.questions.filter((item) => {
+
+    const filtered = managingHead.questions.filter((item) => {
       if (paperFilter !== 'all' && item.paperId !== paperFilter) return false;
+
+      const linkedTopic = item.topicId ? topicById.get(item.topicId) : undefined;
+      const itemSubject = linkedTopic ? linkedTopic.category || 'General' : '';
+
+      if (subjectFilter === 'unlinked') {
+        if (item.topicId) return false;
+      } else if (subjectFilter !== 'all') {
+        if (itemSubject.toLowerCase() !== subjectFilter.toLowerCase()) return false;
+      }
+
+      if (topicFilter === 'unlinked') {
+        if (item.topicId) return false;
+      } else if (topicFilter !== 'all') {
+        if (item.topicId !== topicFilter) return false;
+      }
+
       if (!q) return true;
       return (
         item.text.toLowerCase().includes(q) ||
         item.paperLabel.toLowerCase().includes(q) ||
+        (item.topicName ? item.topicName.toLowerCase().includes(q) : false) ||
+        itemSubject.toLowerCase().includes(q) ||
         `q${item.poolNumber}`.includes(q)
       );
     });
-  }, [managingHead, poolSearch, paperFilter]);
+
+    if (poolSortMode === 'syllabus') {
+      return [...filtered].sort((a, b) => {
+        const tA = a.topicId ? topicById.get(a.topicId) : undefined;
+        const tB = b.topicId ? topicById.get(b.topicId) : undefined;
+        const subjA = tA ? tA.category || 'General' : 'zzzz_unlinked';
+        const subjB = tB ? tB.category || 'General' : 'zzzz_unlinked';
+        const subjCmp = subjA.localeCompare(subjB);
+        if (subjCmp !== 0) return subjCmp;
+        const nameA = tA ? tA.name : a.topicName || 'zzzz';
+        const nameB = tB ? tB.name : b.topicName || 'zzzz';
+        const topicCmp = nameA.localeCompare(nameB);
+        if (topicCmp !== 0) return topicCmp;
+        return a.poolNumber - b.poolNumber;
+      });
+    }
+
+    return filtered;
+  }, [
+    managingHead,
+    poolSearch,
+    paperFilter,
+    subjectFilter,
+    topicFilter,
+    poolSortMode,
+    topicById,
+  ]);
 
   const openManageDrawer = (headId: string) => {
     setManagingHeadId(headId);
@@ -134,8 +235,73 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
     setConfirmDeleteBatchId(null);
     setPoolSearch('');
     setPaperFilter('all');
+    setSubjectFilter('all');
+    setTopicFilter('all');
+    setPoolSortMode('pool');
+    setDrawerScanMsg(null);
     setEditingQuestionId(null);
     setEditDraft(null);
+  };
+
+  const handleScanAllPyqs = async () => {
+    if (syllabusTopics.length === 0) {
+      setScanMessage(
+        'No Syllabus Subjects/Topics found yet. Add your syllabus in the Syllabus QB tab first.'
+      );
+      return;
+    }
+    setScanningAll(true);
+    setScanMessage(null);
+    try {
+      const suggestions = autoMatchPyqsToTopics(examHeads, syllabusTopics);
+      let totalLinked = 0;
+      for (const s of suggestions) {
+        const res = await bulkLinkQuestionsToTopics(s.examHeadId, s.links);
+        totalLinked += res.linkedCount;
+      }
+      if (totalLinked > 0) {
+        onDataChanged();
+        setScanMessage(
+          `Scanned all PYQs and linked ${totalLinked} question${totalLinked === 1 ? '' : 's'} to matching Syllabus Topics!`
+        );
+      } else {
+        setScanMessage(
+          'Scan complete — no new matches found. Add keywords/notes in Syllabus QB or assign topics manually in Manage.'
+        );
+      }
+    } finally {
+      setScanningAll(false);
+    }
+  };
+
+  const handleScanSingleHead = async (headId: string) => {
+    if (syllabusTopics.length === 0) {
+      setDrawerScanMsg('Add Syllabus Subjects & Topics in Syllabus QB first.');
+      return;
+    }
+    setScanningDrawer(true);
+    setDrawerScanMsg(null);
+    try {
+      const suggestions = autoMatchPyqsToTopics(examHeads, syllabusTopics, headId);
+      let totalLinked = 0;
+      for (const s of suggestions) {
+        const res = await bulkLinkQuestionsToTopics(s.examHeadId, s.links);
+        totalLinked += res.linkedCount;
+      }
+      if (totalLinked > 0) {
+        onDataChanged();
+        setPoolSortMode('syllabus');
+        setDrawerScanMsg(
+          `Linked ${totalLinked} PYQ question${totalLinked === 1 ? '' : 's'} and sorted by Syllabus Subject → Topic!`
+        );
+      } else {
+        setDrawerScanMsg(
+          'No new auto-matches found. You can assign any question to a Topic using its Edit button below.'
+        );
+      }
+    } finally {
+      setScanningDrawer(false);
+    }
   };
 
   const startEditing = (question: PooledQuestion) => {
@@ -145,6 +311,7 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
       options: { ...question.options },
       correctOption: question.correctOption,
       explanation: question.explanation ?? '',
+      topicId: question.topicId ?? '',
     });
   };
 
@@ -152,11 +319,14 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
     if (!editDraft || !editDraft.text.trim()) return;
     setBusyId(questionId);
     try {
+      const chosenTopic = editDraft.topicId ? topicById.get(editDraft.topicId) : undefined;
       await updateQuestionInExamHead(headId, questionId, {
         text: editDraft.text.trim(),
         options: editDraft.options,
         correctOption: editDraft.correctOption,
         explanation: editDraft.explanation.trim() || undefined,
+        topicId: chosenTopic ? chosenTopic.id : undefined,
+        topicName: chosenTopic ? chosenTopic.name : undefined,
       });
       setEditingQuestionId(null);
       setEditDraft(null);
@@ -230,72 +400,100 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-1 flex-wrap items-center gap-3">
-          <div className="relative min-w-[200px] flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Categories, paper labels, or year..."
-              className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-1 flex-wrap items-center gap-3">
+            <div className="relative min-w-[200px] flex-1 max-w-md">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search Categories, paper labels, or year..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value as SortMode)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+            >
+              <option value="recent">Sort: Recently Updated</option>
+              <option value="questions">Sort: Most Questions</option>
+              <option value="name">Sort: Name (A–Z)</option>
+            </select>
+
+            {/* Layout / View Toggle */}
+            <div
+              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
+              role="group"
+              aria-label="PYQ view mode"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  viewMode === 'grid'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Grid Cards View"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                Cards
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
+                  viewMode === 'list'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Compact List View"
+              >
+                <List className="h-3.5 w-3.5" />
+                List
+              </button>
+            </div>
           </div>
 
-          <select
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SortMode)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
-          >
-            <option value="recent">Sort: Recently Updated</option>
-            <option value="questions">Sort: Most Questions</option>
-            <option value="name">Sort: Name (A–Z)</option>
-          </select>
-
-          {/* Layout / View Toggle */}
-          <div
-            className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
-            role="group"
-            aria-label="PYQ view mode"
-          >
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setViewMode('grid')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
-                viewMode === 'grid'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Grid Cards View"
+              disabled={scanningAll || examHeads.length === 0}
+              onClick={() => void handleScanAllPyqs()}
+              title="Scan all PYQ questions and auto-link them to Syllabus Subjects & Topics"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
             >
-              <LayoutGrid className="h-3.5 w-3.5" />
-              Cards
+              <Sparkles className="h-4 w-4 text-amber-600" />
+              {scanningAll ? 'Scanning...' : 'Scan & Link to Syllabus'}
             </button>
+
             <button
               type="button"
-              onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition ${
-                viewMode === 'list'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="Compact List View"
+              onClick={() => onAddPaperToHead(undefined)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
             >
-              <List className="h-3.5 w-3.5" />
-              List
+              <Plus className="h-4 w-4" />
+              Add New Category / Paper
             </button>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onAddPaperToHead(undefined)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-        >
-          <Plus className="h-4 w-4" />
-          Add New Category / Paper
-        </button>
+        {scanMessage && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs font-medium text-amber-950">
+            <span>{scanMessage}</span>
+            <button
+              type="button"
+              onClick={() => setScanMessage(null)}
+              className="rounded p-0.5 text-amber-700 hover:bg-amber-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {filteredHeads.length === 0 ? (
@@ -327,8 +525,10 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
             let correctMastered = 0;
             let needsRevision = 0;
             let unattempted = 0;
+            let linkedToSyllabus = 0;
 
             for (const q of head.questions) {
+              if (q.topicId) linkedToSyllabus += 1;
               if (!q.stats || q.stats.timesAttempted === 0) {
                 unattempted += 1;
               } else if (q.stats.lastResult === 'wrong') {
@@ -413,14 +613,16 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                     <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5">
                       <Layers className="h-3 w-3 text-slate-500" />
                       {head.importedPapers.length} Batch
                       {head.importedPapers.length === 1 ? '' : 'es'}
                     </span>
-                    <span className="text-slate-400">•</span>
-                    <span>Updated {new Date(head.updatedAt).toLocaleDateString()}</span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-purple-50 px-2 py-0.5 text-purple-700">
+                      <Link2 className="h-3 w-3" />
+                      {linkedToSyllabus}/{total} Syllabus Linked
+                    </span>
                   </div>
 
                   <div className="mt-4">
@@ -560,8 +762,10 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
             let correctMastered = 0;
             let needsRevision = 0;
             let unattempted = 0;
+            let linkedToSyllabus = 0;
 
             for (const q of head.questions) {
+              if (q.topicId) linkedToSyllabus += 1;
               if (!q.stats || q.stats.timesAttempted === 0) {
                 unattempted += 1;
               } else if (q.stats.lastResult === 'wrong') {
@@ -643,6 +847,10 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
                       <Layers className="h-3 w-3 text-slate-500" />
                       {head.importedPapers.length} Batch
                       {head.importedPapers.length === 1 ? '' : 'es'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">
+                      <Link2 className="h-3 w-3" />
+                      {linkedToSyllabus}/{total} Linked
                     </span>
                     {lastAttempt && (
                       <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
@@ -755,22 +963,50 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
                   Manage Pool — {managingHead.name}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {managingHead.questions.length} stored questions •{' '}
-                  {managingHead.importedPapers.length} paper batch
-                  {managingHead.importedPapers.length === 1 ? '' : 'es'}
+                  {managingHead.questions.length} stored Qs •{' '}
+                  {managingHead.importedPapers.length} batch
+                  {managingHead.importedPapers.length === 1 ? '' : 'es'} •{' '}
+                  <span className="font-semibold text-purple-700">
+                    {drawerLinkedCount} linked to Syllabus
+                  </span>
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setManagingHeadId(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={scanningDrawer || managingHead.questions.length === 0}
+                  onClick={() => void handleScanSingleHead(managingHead.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                  title="Scan this Category's PYQs and auto-link them to Syllabus Topics"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                  {scanningDrawer ? 'Scanning...' : 'Scan & Link Syllabus'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManagingHeadId(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
 
-            {/* Collapsible Saved Paper Batches Section */}
-            <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+            {drawerScanMsg && (
+              <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-xs font-medium text-amber-950">
+                <span>{drawerScanMsg}</span>
+                <button
+                  type="button"
+                  onClick={() => setDrawerScanMsg(null)}
+                  className="rounded p-0.5 text-amber-700 hover:bg-amber-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* Collapsible Saved Paper Batches + Syllabus Filter/Sort Controls */}
+            <div className="border-b border-slate-200 bg-slate-50 px-5 py-3 space-y-2.5">
               <div className="flex items-center justify-between">
                 <button
                   type="button"
@@ -795,7 +1031,7 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
               </div>
 
               {batchesExpanded && (
-                <div className="mt-2.5 max-h-48 space-y-2 overflow-y-auto pr-1">
+                <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
                   <button
                     type="button"
                     onClick={() => setPaperFilter('all')}
@@ -884,13 +1120,67 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
                 </div>
               )}
 
-              <div className="relative mt-3">
+              {/* Syllabus Subject / Topic Filter & Sort Row */}
+              <div className="grid gap-2 sm:grid-cols-3">
+                <select
+                  value={subjectFilter}
+                  onChange={(e) => {
+                    setSubjectFilter(e.target.value);
+                    setTopicFilter('all');
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="all">Subject: All</option>
+                  <option value="unlinked">Subject: Unlinked Only</option>
+                  {drawerTopicsBySubject.map((g) => (
+                    <option key={g.subject} value={g.subject}>
+                      Subject: {g.subject}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={topicFilter}
+                  onChange={(e) => setTopicFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="all">Topic: All</option>
+                  <option value="unlinked">Topic: Unlinked Only</option>
+                  {drawerTopicsBySubject
+                    .filter(
+                      (g) =>
+                        subjectFilter === 'all' ||
+                        subjectFilter === 'unlinked' ||
+                        g.subject.toLowerCase() === subjectFilter.toLowerCase()
+                    )
+                    .map((g) => (
+                      <optgroup key={g.subject} label={g.subject}>
+                        {g.topics.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                </select>
+
+                <select
+                  value={poolSortMode}
+                  onChange={(e) => setPoolSortMode(e.target.value as PoolSortMode)}
+                  className="rounded-lg border border-purple-300 bg-purple-50/50 px-2.5 py-1.5 text-xs font-bold text-purple-900 focus:border-purple-500 focus:outline-none"
+                >
+                  <option value="pool">Sort: Question # Order</option>
+                  <option value="syllabus">Sort: Syllabus (Subject → Topic)</option>
+                </select>
+              </div>
+
+              <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
                   value={poolSearch}
                   onChange={(e) => setPoolSearch(e.target.value)}
-                  placeholder="Search questions by text or number..."
+                  placeholder="Search questions by text, number, subject, or topic..."
                   className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
@@ -906,14 +1196,15 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
                 drawerQuestions.map((q) => {
                   const isEditing = editingQuestionId === q.id && editDraft !== null;
                   const isBusy = busyId === q.id;
+                  const linkedTopic = q.topicId ? topicById.get(q.topicId) : undefined;
 
                   return (
                     <div
                       key={q.id}
                       className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
                             Q{q.poolNumber}
                           </span>
@@ -923,6 +1214,21 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
                           <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
                             Key: {q.correctOption}
                           </span>
+                          {linkedTopic ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-purple-50 px-2 py-0.5 text-[11px] font-bold text-purple-800">
+                              <Link2 className="h-3 w-3" />
+                              {linkedTopic.category} › {linkedTopic.name}
+                            </span>
+                          ) : q.topicName ? (
+                            <span className="inline-flex items-center gap-1 rounded bg-purple-50 px-2 py-0.5 text-[11px] font-bold text-purple-800">
+                              <Link2 className="h-3 w-3" />
+                              {q.topicName}
+                            </span>
+                          ) : (
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                              Unlinked
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5">
@@ -972,6 +1278,31 @@ export const MockTestsTab: React.FC<MockTestsTabProps> = ({
 
                       {isEditing && editDraft ? (
                         <div className="mt-3 space-y-2.5">
+                          {/* Syllabus Subject -> Topic Assignment Picker */}
+                          <div className="rounded-lg border border-purple-200 bg-purple-50/50 p-2.5">
+                            <label className="block text-[11px] font-bold text-purple-900">
+                              Link to Syllabus Topic (grouped by Subject)
+                            </label>
+                            <select
+                              value={editDraft.topicId}
+                              onChange={(e) =>
+                                setEditDraft({ ...editDraft, topicId: e.target.value })
+                              }
+                              className="mt-1 w-full rounded-lg border border-purple-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:border-purple-500 focus:outline-none"
+                            >
+                              <option value="">— Unlinked (No Syllabus Topic) —</option>
+                              {drawerTopicsBySubject.map((g) => (
+                                <optgroup key={g.subject} label={g.subject}>
+                                  {g.topics.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {g.subject} › {t.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </div>
+
                           <textarea
                             rows={2}
                             value={editDraft.text}
