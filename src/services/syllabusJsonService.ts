@@ -59,7 +59,7 @@ function parseStringArray(val: unknown): string[] | undefined {
 
 function parseRawNoteBlocks(rawList: unknown): NoteBlock[] | undefined {
   if (!Array.isArray(rawList)) return undefined;
-  const validTypes: NoteBlockType[] = ['text', 'image', 'table', 'drawing'];
+  const validTypes: NoteBlockType[] = ['text', 'image', 'table', 'drawing', 'html'];
   const out: NoteBlock[] = [];
   const now = new Date().toISOString();
 
@@ -87,6 +87,7 @@ function parseRawNoteBlocks(rawList: unknown): NoteBlock[] | undefined {
       type,
       title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : undefined,
       content: typeof rec.content === 'string' ? rec.content : undefined,
+      htmlContent: typeof rec.htmlContent === 'string' ? rec.htmlContent : undefined,
       imageDataUrl: typeof rec.imageDataUrl === 'string' ? rec.imageDataUrl : undefined,
       headers: headers && headers.length > 0 ? headers : undefined,
       rows: rows && rows.length > 0 ? rows : undefined,
@@ -329,7 +330,6 @@ export async function importAnySyllabusJsonFile(
       };
     }
 
-    // Create a new topic if no active topic was selected
     const tName =
       typeof obj.topicName === 'string' && obj.topicName.trim()
         ? obj.topicName.trim()
@@ -488,7 +488,6 @@ export async function importAnySyllabusJsonFile(
     };
   }
 
-  // Standard single question-bank .json -> import into activeTopicId or auto-group by q.topic
   const incoming = standard.packageData.questions;
   let topicsCreated = 0;
   let topicsUpdated = 0;
@@ -651,7 +650,7 @@ export function exportTopicSyllabusJson(topic: TopicBank): string {
 }
 
 /**
- * Exports ONLY a Topic's Notes (words, key facts, keywords, pictures, tables, drawings) as a .json file.
+ * Exports ONLY a Topic's Notes (words, key facts, keywords, HTML notes, pictures, tables, drawings) as a .json file.
  */
 export function exportTopicNotesJson(topic: TopicBank): string {
   const payload = {
