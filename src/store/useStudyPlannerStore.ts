@@ -549,7 +549,7 @@ export const useStudyPlannerStore = create<StudyPlannerState>()(
         }
 
         // 1. Merge Topics, Notes, NoteBlocks & Questions without duplicating existing questions
-        const nextTopics = current.topics.map((t) => ({
+        const nextTopics: TopicBank[] = current.topics.map((t) => ({
           ...t,
           questions: [...t.questions],
           noteBlocks: t.noteBlocks ? [...t.noteBlocks] : undefined,
