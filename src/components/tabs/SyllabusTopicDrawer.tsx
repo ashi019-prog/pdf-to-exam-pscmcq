@@ -352,7 +352,7 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
       <input
         ref={noteFileInputRef}
         type="file"
-        accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md,image/*,application/pdf"
+        accept=".html,.htm,.pdf,.docx,.png,.jpg,.jpeg,.webp,.txt,.md,text/html,image/*,application/pdf"
         className="hidden"
         onChange={handleUploadRichNoteFile}
       />
@@ -425,7 +425,7 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-indigo-950">
-                  Add Rich Notes (Photo, PDF, Word, Table, Sketch, .json)
+                  Add Rich Notes (HTML, PDF, Word, Photo, Table, Sketch, .json)
                 </span>
                 <button
                   type="button"
@@ -445,7 +445,7 @@ export const SyllabusTopicDrawer: React.FC<SyllabusTopicDrawerProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   <FileUp className="h-3.5 w-3.5" />
-                  {extractingNote ? extractProgress || 'Extracting...' : 'Upload Photo / PDF / Word'}
+                  {extractingNote ? extractProgress || 'Extracting...' : 'Upload HTML / PDF / Word / Photo'}
                 </button>
                 <button
                   type="button"
