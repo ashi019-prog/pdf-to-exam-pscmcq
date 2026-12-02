@@ -65,6 +65,7 @@ function buildNearbyYearDistractors(yearStr: string, poolYears: string[]): strin
   if (Number.isNaN(year)) return [];
 
   const candidates: string[] = [];
+  // First prefer other real years mentioned in the same topic/subject notes within +/- 30 years
   for (const py of poolYears) {
     const num = parseInt(py, 10);
     if (!Number.isNaN(num) && num !== year && Math.abs(num - year) <= 30) {
@@ -72,6 +73,7 @@ function buildNearbyYearDistractors(yearStr: string, poolYears: string[]): strin
     }
   }
 
+  // Fill with realistic close offsets
   const offsets = shuffleArray([-3, -2, -1, 1, 2, 3, 4, -4, 5, -5]);
   const maxYear = new Date().getFullYear();
   for (const off of offsets) {
@@ -163,6 +165,7 @@ function buildDomainEntityPools(topic: TopicBank, allTopics: TopicBank[]): {
   const entitySet = new Set<string>();
   const shortValSet = new Set<string>();
 
+  // Gather proper-noun phrases
   const phrases = combined.match(/\b[A-Z][a-z]{2,}(?:\s+(?:of|the|and)?\s*[A-Z][a-z]{2,}){0,3}\b/g) ?? [];
   for (const p of phrases) {
     const clean = p.trim();
@@ -171,6 +174,7 @@ function buildDomainEntityPools(topic: TopicBank, allTopics: TopicBank[]): {
     }
   }
 
+  // Gather keywords & table cells from same-subject topics
   for (const t of sameSubjectTopics) {
     for (const kw of t.keywords ?? []) {
       if (kw.trim().length >= 3 && kw.trim().length <= 42) entitySet.add(kw.trim());
@@ -220,6 +224,7 @@ function pickSimilarDistractors(target: string, pool: string[]): string[] {
       if (isNum === targetIsNumeric) score += 3;
       score -= Math.abs(words - targetWords) * 1.5;
       score -= Math.abs(c.length - targetClean.length) * 0.08;
+      // Add slight randomness so repeated runs vary naturally
       score += Math.random() * 0.6;
       return { item: c, score };
     })
@@ -233,6 +238,36 @@ function pickSimilarDistractors(target: string, pool: string[]): string[] {
  * Extracts table rows, years, constitutional articles/numbers, and key-value/entity facts
  * from a Topic's notes and synthesizes realistic 4-option MCQs with similar-looking distractors.
  */
+
+function extractTablesFromHtmlBlock(html: string): Array<{ title: string; headers: string[]; rows: string[][] }> {
+  if (typeof DOMParser === 'undefined' || !html.trim()) return [];
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const tables = Array.from(doc.querySelectorAll('table'));
+  const out: Array<{ title: string; headers: string[]; rows: string[][] }> = [];
+
+  for (let i = 0; i < tables.length; i += 1) {
+    const tbl = tables[i];
+    const trList = Array.from(tbl.querySelectorAll('tr'));
+    const matrix: string[][] = [];
+    for (const tr of trList) {
+      const cells = Array.from(tr.querySelectorAll('th, td')).map((c) =>
+        (c.textContent ?? '').replace(/\s+/g, ' ').trim()
+      );
+      if (cells.length >= 2 && cells.some((c) => c.length > 0)) {
+        matrix.push(cells);
+      }
+    }
+    if (matrix.length >= 5) {
+      const headers = matrix[0];
+      const rows = matrix.slice(1).filter((r) => r.length >= headers.length);
+      if (rows.length >= 4) {
+        out.push({ title: `HTML Table #${i + 1}`, headers, rows });
+      }
+    }
+  }
+  return out;
+}
+
 export function generateMcqsFromTopicNotes(
   topic: TopicBank,
   allTopics: TopicBank[],
@@ -273,12 +308,30 @@ export function generateMcqsFromTopicNotes(
   };
 
   // 1. TABLE-TO-MCQ (Highest accuracy — distractors come from the exact same column!)
+  // Includes both explicit 'table' NoteBlocks and <table> elements inside uploaded '.html' rich notes!
+  const allTables: Array<{ title: string; headers: string[]; rows: string[][] }> = [];
   for (const block of topic.noteBlocks ?? []) {
-    if (block.type !== 'table' || !block.headers || !block.rows || block.rows.length < 4) {
-      continue;
+    if (block.type === 'table' && block.headers && block.rows && block.rows.length >= 4) {
+      allTables.push({
+        title: block.title || topic.name,
+        headers: block.headers,
+        rows: block.rows,
+      });
+    } else if (block.type === 'html' && block.htmlContent) {
+      const htmlTables = extractTablesFromHtmlBlock(block.htmlContent);
+      for (const ht of htmlTables) {
+        allTables.push({
+          title: block.title || ht.title,
+          headers: ht.headers,
+          rows: ht.rows,
+        });
+      }
     }
-    const headers = block.headers;
-    const rows = block.rows;
+  }
+
+  for (const tbl of allTables) {
+    const headers = tbl.headers;
+    const rows = tbl.rows;
     const keyHeader = headers[0] || 'Item';
 
     for (let colIdx = 1; colIdx < Math.min(headers.length, 3); colIdx += 1) {
@@ -297,7 +350,7 @@ export function generateMcqsFromTopicNotes(
           qText,
           rowVal,
           sameColDistractors,
-          `From topic table (${block.title || topic.name}): ${rowKey} — ${valHeader}: ${rowVal}.`,
+          `From topic table (${tbl.title}): ${rowKey} — ${valHeader}: ${rowVal}.`,
           'table'
         );
       }
@@ -307,6 +360,7 @@ export function generateMcqsFromTopicNotes(
   const fullText = collectTopicFullText(topic);
   const sentences = splitIntoFactualSentences(fullText);
 
+  // Pre-collect right-hand side values of Key:Value / Association statements for same-type distractors
   const associationValues: string[] = [];
   for (const s of sentences) {
     const kv = s.match(/^([^:—–]{3,55})\s*(?::|—|–)\s*([^.]{3,75})$/);
